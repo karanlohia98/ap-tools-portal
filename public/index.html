@@ -306,7 +306,11 @@ R.overview=C=>{
   let h=`<div class="rowhead" style="margin-top:4px"><h2>Production process</h2><span class="mut" style="font-size:14px">${last?`Last daily entry ${fdate(last)}${last<today()?' — today’s not in yet':''}`:'No daily entries yet'}</span></div>
   <p class="mut" style="font-size:13px;margin:0 0 10px">Each box shows pieces waiting at that step. <span class="pill">Finished goods</span> = made and tested, still to be printed/packed. <span class="pill done">Pending delivery</span> = packed and ready to dispatch.</p>`;
   if(!prods.length)return h+`<p class="mut">No products yet. Add them under <a href="#products">Products and process</a>.</p>`;
-  for(const [pid,p] of prods){const pp=C.P[pid],st=p.stages||[],{k,fgw,inproc}=stepInfo(p,pp);const mx=Math.max(1,...pp.wait.map(w=>w||0));
+  const zero=([pid,p])=>{const pp=C.P[pid],st=p.stages||[];return !(st.length&&pp.done[st[0].id])&&pp.wait.every(w=>!w)&&!pp.fg};
+  const shown=prods.filter(x=>!zero(x)),hidden=prods.filter(zero);
+  if(!shown.length)h+=`<p class="mut">Nothing in production yet. Products appear here once a daily entry records work on them.</p>`;
+  if(hidden.length)h+=`<p class="mut" style="font-size:13px;margin:0 0 8px">Not shown (all zero): ${hidden.map(([,p])=>esc(p.name)).join(', ')}.</p>`;
+  for(const [pid,p] of shown){const pp=C.P[pid],st=p.stages||[],{k,fgw,inproc}=stepInfo(p,pp);const mx=Math.max(1,...pp.wait.map(w=>w||0));
     h+=`<div class="line"><div class="lh"><b>${esc(p.name)}</b><span class="mut">${fmt(inproc)} in process${k>=0?` · ${fmt(fgw)} finished goods`:''} · <b>${fmt(pp.fg)}</b> pending delivery · ${fmt(pp.openRem)} on open orders${pp.rejTotal?` · ${fmt(pp.rejTotal)} rejected so far`:''}</span></div><ol class="strip">`+
     st.map((s,i)=>{const fgz=k>=0&&i>k;return i===0?`<li class="first"><span class="n">${fmt(pp.done[s.id])}</span><span class="sn">${esc(s.name)} (done)</span></li>`
       :`<li class="${fgz?'fgz':''}${fgz&&i===k+1?' fgstart':''}" style="--h:${Math.max(0,(pp.wait[i]||0)/mx).toFixed(2)}">${fgz&&i===k+1?'<span class="tag">Finished goods</span>':''}<span class="n ${pp.wait[i]<0?'bad':''}">${fmt(pp.wait[i])}</span><span class="sn">${esc(s.name)}${fgz?' pending':''}</span></li>`}).join('')+
