@@ -540,7 +540,10 @@ R.orders=C=>{
   if(done.length)h+=`<details style="margin-top:10px"><summary class="lk" style="cursor:pointer">Delivered and closed orders (${done.length})</summary>${ordersTable(C,done,true)}</details>`;
   return h;
 };
-const okImg=u=>typeof u==='string'&&/^data:image\/(png|jpe?g);base64,/.test(u);
+// A logo is either an uploaded image stored inline (data:) or one of the portal's own files under logos/.
+const okImg=u=>typeof u==='string'&&(/^data:image\/(png|jpe?g);base64,/.test(u)||/^logos\/[\w.-]+\.(png|jpe?g)$/.test(u));
+async function imgBytes(u){if(u.startsWith('data:'))return {bytes:Uint8Array.from(atob(u.split(',')[1]),c=>c.charCodeAt(0)),png:u.startsWith('data:image/png')};
+  const r=await fetch(u);if(!r.ok)throw new Error('logo not found');return {bytes:new Uint8Array(await r.arrayBuffer()),png:/\.png$/i.test(u)}}
 const logoBox=(u,empty,w=140,h=70)=>`<div style="width:${w}px;height:${h}px;border:1px dashed var(--line);border-radius:6px;display:grid;place-items:center;overflow:hidden;background:#fff">${okImg(u)?`<img src="${esc(u)}" alt="Brand logo" style="max-width:100%;max-height:100%">`:`<span class="mut" style="font-size:12px">${empty}</span>`}</div>`;
 const STATES=['Andhra Pradesh','Arunachal Pradesh','Assam','Bihar','Chhattisgarh','Goa','Gujarat','Haryana','Himachal Pradesh','Jharkhand','Karnataka','Kerala','Madhya Pradesh','Maharashtra','Manipur','Meghalaya','Mizoram','Nagaland','Odisha','Punjab','Rajasthan','Sikkim','Tamil Nadu','Telangana','Tripura','Uttar Pradesh','Uttarakhand','West Bengal','Andaman and Nicobar Islands','Chandigarh','Dadra and Nagar Haveli and Daman and Diu','Delhi','Jammu and Kashmir','Ladakh','Lakshadweep','Puducherry'];
 const stateList=`<datalist id="states">${STATES.map(s=>`<option value="${s}">`).join('')}</datalist>`;
@@ -761,7 +764,7 @@ async function billPdf(b){
   // bank + terms + sign
   const bk=[['Bank',co.bank],['A/c no.',co.acc],['IFSC',co.ifsc],['Branch',co.branch]].filter(x=>x[1]);
   if(oc&&(cu.brand||okImg(cu.brandLogo))){T('Design / brand: '+(cu.brand||''),M,y,{b:1,s:9});let iy=y-8;
-    if(okImg(cu.brandLogo)){try{const bytes=Uint8Array.from(atob(cu.brandLogo.split(',')[1]),c=>c.charCodeAt(0));const img=cu.brandLogo.startsWith('data:image/png')?await doc.embedPng(bytes):await doc.embedJpg(bytes);const sc=Math.min(140/img.width,60/img.height);pg.drawImage(img,{x:M,y:iy-img.height*sc,width:img.width*sc,height:img.height*sc});iy-=img.height*sc}catch(e){}}
+    if(okImg(cu.brandLogo)){try{const {bytes,png}=await imgBytes(cu.brandLogo);const img=png?await doc.embedPng(bytes):await doc.embedJpg(bytes);const sc=Math.min(140/img.width,60/img.height);pg.drawImage(img,{x:M,y:iy-img.height*sc,width:img.width*sc,height:img.height*sc});iy-=img.height*sc}catch(e){}}
     y=iy-16}
   if(oc){let ty=y;T('Terms of payment: '+(b.pay||'—'),M,ty,{s:9});ty-=13;T('Terms of delivery: '+(b.del||'—'),M,ty,{s:9});ty-=13;if(b.notes){T('Note: '+b.notes,M,ty,{s:8,w:W-2*M});ty-=13}
     const sy=ty-16;T('For '+(cu.name||''),M,sy,{b:1});L(M,sy-50,M+150,sy-50,mut);T('Authorised signatory',M,sy-62,{s:8,col:mut});
