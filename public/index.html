@@ -714,7 +714,7 @@ async function billPdf(b){
   const {PDFDocument,StandardFonts,rgb}=await loadPdfLib();
   const doc=await PDFDocument.create(),pg=doc.addPage([595.28,841.89]),R0=await doc.embedFont(StandardFonts.Helvetica),BD=await doc.embedFont(StandardFonts.HelveticaBold);
   const co=b.co||{},cu=b.cust||{},W=595.28,M=36,ink=rgb(.1,.1,.1),mut=rgb(.38,.4,.42),cu2=rgb(.6,.29,.11),line=rgb(.8,.8,.8);
-  const clean=s=>String(s??'').replace(/₹/g,'Rs.').replace(/[^\x20-\x7E\n]/g,'');
+  const clean=s=>String(s??'').replace(/₹/g,'Rs.').replace(/[·•–—]/g,'-').replace(/[^\x20-\x7E\n]/g,'');
   const T=(s,x,y,o={})=>{const f=o.b?BD:R0,sz=o.s||9;let str=clean(s);if(o.w)while(str&&f.widthOfTextAtSize(str,sz)>o.w)str=str.slice(0,-1);const w=f.widthOfTextAtSize(str,sz);pg.drawText(str,{x:o.r?x-w:o.c?x-w/2:x,y,size:sz,font:f,color:o.col||ink})};
   const wrap=(s,w,sz=9,f=R0)=>{const out=[];for(const para of clean(s).split('\n')){let cur='';for(const word of para.split(' ')){const t=cur?cur+' '+word:word;if(f.widthOfTextAtSize(t,sz)>w&&cur){out.push(cur);cur=word}else cur=t}out.push(cur)}return out};
   const L=(x1,y1,x2,y2,c=line,t=.7)=>pg.drawLine({start:{x:x1,y:y1},end:{x:x2,y:y2},thickness:t,color:c});
@@ -738,8 +738,9 @@ async function billPdf(b){
   for(const [k,v] of meta){T(k,col2,my,{col:mut,s:8});T(v,W-M,my,{r:1,w:W/2-80});my-=13}
   y=Math.min(by,my)-10;
   // items table
-  const inter=!!b.inter,cols=[[M,'#',18],[M+18,'Description',inter?182:142],[0,'HSN',50],[0,'Qty',48],[0,'Rate',55],[0,'Taxable',62],[0,'GST%',32],[0,inter?'IGST':'CGST+SGST',inter?60:68],[0,'Amount',0]];
-  for(let i=2;i<cols.length;i++)cols[i][0]=cols[i-1][0]+cols[i-1][2];cols[cols.length-1][2]=W-M-cols[cols.length-1][0];
+  // fixed widths for number columns; description takes what is left (page width 523pt between margins)
+  const inter=!!b.inter,fw=[14,0,48,54,48,64,34,62,70],hd=['#','Description','HSN','Qty','Rate','Taxable','GST%',inter?'IGST':'CGST+SGST','Amount'];
+  fw[1]=W-2*M-fw.reduce((a,x)=>a+x,0);const cols=[];{let x=M;hd.forEach((h,i)=>{cols.push([x,h,fw[i]]);x+=fw[i]})}
   pg.drawRectangle({x:M,y:y-16,width:W-2*M,height:18,color:rgb(.97,.92,.88)});
   cols.forEach(([x,h,w],i)=>T(h,i>=3?x+w-4:x+3,y-11,{b:1,s:8,r:i>=3}));y-=16;
   const n2=v=>(Math.round(v*100)/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
