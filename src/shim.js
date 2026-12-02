@@ -1,0 +1,105 @@
+// Standalone mode: the page talks to this site's own /api (Cloudflare D1) instead of claude.ai.
+// Provides the same small interface the page already uses: claude.use('db' | 'user' | 'downloads').
+window.__standalone = true;
+window.claude = (() => {
+  const cache = new Map();            // path -> data
+  const listeners = new Set();        // { type: 'col' | 'doc', path, cb, err }
+  let cursor = '', started = false, startP = null, meP = null;
+  const POLL_MS = 15000;
+
+  async function api(method, url, body) {
+    const r = await fetch('/api/' + url, {
+      method, credentials: 'same-origin',
+      headers: body ? { 'content-type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const e = new Error(j.error || 'Server error ' + r.status);
+      e.code = r.status === 403 ? 'invalid_argument' : r.status === 401 ? 'revoked' : 'unavailable';
+      throw e;
+    }
+    return j;
+  }
+  const parent = (p) => p.slice(0, p.lastIndexOf('/'));
+  const meta = { fromCache: false, hasPendingWrites: false };
+  const snapDoc = (p) => { const d = cache.get(p); return { id: p.split('/').pop(), exists: d !== undefined, data: () => d, metadata: meta }; };
+  const snapCol = (c) => {
+    const docs = [];
+    for (const [p, d] of cache) if (parent(p) === c) docs.push({ id: p.slice(p.lastIndexOf('/') + 1), exists: true, data: () => d, metadata: meta });
+    return { docs, size: docs.length, empty: !docs.length, docChanges: () => [], metadata: meta };
+  };
+  function notify(paths) {
+    for (const l of listeners) {
+      if (paths && !paths.some((p) => (l.type === 'doc' ? p === l.path : parent(p) === l.path))) continue;
+      try { l.cb(l.type === 'doc' ? snapDoc(l.path) : snapCol(l.path)); } catch (e) { console.error(e); }
+    }
+  }
+  async function sync() {
+    try {
+      const r = await api('GET', 'sync?since=' + encodeURIComponent(cursor));
+      const changed = [];
+      for (const d of r.docs) {
+        const before = cache.has(d.path) ? JSON.stringify(cache.get(d.path)) : null;
+        if (d.deleted) cache.delete(d.path); else cache.set(d.path, d.data);
+        const after = cache.has(d.path) ? JSON.stringify(cache.get(d.path)) : null;
+        if (before !== after) changed.push(d.path);
+      }
+      cursor = r.cursor || cursor;
+      if (!started) { started = true; notify(null); } else if (changed.length) notify(changed);
+    } catch (e) {
+      if (!started) for (const l of listeners) if (l.err) l.err(e);
+    }
+  }
+  function start() {
+    if (startP) return startP;
+    startP = sync().then(() => {
+      setInterval(() => { if (!document.hidden) sync(); }, POLL_MS);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+    });
+    return startP;
+  }
+  const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const docRef = (p) => ({
+    id: p.split('/').pop(), path: p,
+    get: async () => { await start(); return snapDoc(p); },
+    set: async (d) => { const r = await api('PUT', 'doc/' + p, d); cache.set(p, r.data); notify([p]); },
+    update: async (d) => { const r = await api('PATCH', 'doc/' + p, d); cache.set(p, r.data); notify([p]); },
+    delete: async () => { await api('DELETE', 'doc/' + p); cache.delete(p); notify([p]); },
+    onSnapshot: (cb, err) => { const l = { type: 'doc', path: p, cb, err }; listeners.add(l); start(); if (started) setTimeout(() => cb(snapDoc(p))); return () => listeners.delete(l); },
+    collection: (c) => colRef(p + '/' + c),
+  });
+  const colRef = (c) => {
+    const ref = {
+      path: c,
+      doc: (id) => docRef(c + '/' + (id || rid())),
+      add: async (d) => { const r = docRef(c + '/' + rid()); await r.set(d); return r; },
+      get: async () => { await start(); return snapCol(c); },
+      onSnapshot: (cb, err) => { const l = { type: 'col', path: c, cb, err }; listeners.add(l); start(); if (started) setTimeout(() => cb(snapCol(c))); return () => listeners.delete(l); },
+      where: () => ref, orderBy: () => ref, limit: () => ref,
+    };
+    return ref;
+  };
+  const db = { doc: docRef, collection: colRef };
+  const me = () => meP || (meP = api('GET', 'me'));
+  const user = {
+    id: async () => (await me()).email,
+    me: async () => ({ id: (await me()).email }),
+    can: async () => (await me()).role !== 'view',
+    canEdit: async () => (await me()).role === 'admin',
+    isOwner: async () => (await me()).role === 'admin',
+    profiles: async (ids) => Object.fromEntries((ids || []).map((i) => [i, { name: String(i).split('@')[0] }])),
+  };
+  const downloads = {
+    save: async ({ filename, data }) => {
+      const blob = data instanceof Blob ? data : new Blob([data]);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      return { status: 'saved' };
+    },
+  };
+  const restore = async (backup) => { const r = await api('POST', 'import', backup); cursor = ''; await sync(); notify(null); return r; };
+  const caps = { db, user, downloads };
+  return { use: async (name) => caps[name] || null, restore };
+})();
