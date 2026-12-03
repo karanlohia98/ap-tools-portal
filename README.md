@@ -35,14 +35,12 @@ In the Worker → **Settings → Variables and Secrets → Add** (type *Text*):
 
 `wrangler.jsonc` has `keep_vars: true`, so these stay in place on every deploy.
 
-### 4. Turn on login (Cloudflare Access)
-1. **Zero Trust** (left menu) → pick the Free plan if asked.
-2. **Access → Applications → Add an application → Self-hosted**.
-   - Application domain: your `ap-tools-portal.<subdomain>.workers.dev` address from step 2.
-3. Policy: **Allow**, Include → **Emails** → list everyone who should get in (owner, staff, viewers).
-4. Login method: **One-time PIN** (they type their email and get a code). Save.
+### 4. Login
+The portal has its own sign-in screen. Default: username **admin**, password **12345** — change it soon:
+Worker → **Settings → Variables and Secrets → Add** → `LOGIN_USER` and `LOGIN_PASSWORD` (type *Secret* for the password). Changing the password signs everyone out.
+Everyone who signs in this way gets full (owner) access.
 
-Open the site — it asks for the email code, then the portal loads.
+Optional, stronger: put **Cloudflare Access** (Zero Trust → Access → Applications → Self-hosted, policy *Allow → Emails*, login *One-time PIN*) in front of the address. Then each person signs in with their own email, and `ADMINS` / `VIEWERS` (step 3) decide who can do what.
 
 ### 5. Bring your data across
 1. In the **old** portal (on claude.ai): **Company → Data and backup → Download full backup (.json)**.

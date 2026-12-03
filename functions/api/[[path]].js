@@ -1,8 +1,8 @@
 // AP Tools portal API — Cloudflare Pages Function backed by a D1 database bound as `DB`.
 // Data is stored as JSON documents addressed by path ("collection/id"), the same shape the portal page uses.
 //
-// Who is who: Cloudflare Access sits in front of the whole site and passes the signed-in email
-// in the `cf-access-authenticated-user-email` header.
+// Who is who: either the simple login below (username + password, one shared admin account), or
+// Cloudflare Access in front of the site, which passes the signed-in email in `cf-access-authenticated-user-email`.
 //   ADMINS  (env, comma-separated emails) — owner/editors: everything, incl. settings and restore.
 //   VIEWERS (env, comma-separated emails) — read only.
 //   anyone else let in by Access — staff: daily entries, orders, bills, customers, materials.
@@ -12,9 +12,40 @@ const json = (body, status = 200) =>
 
 const list = (v) => String(v || '').toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
 
-function whoAmI(request, env) {
+// ---- Simple username/password login (used when Cloudflare Access is not in front of the site) ----
+// Set LOGIN_USER and LOGIN_PASSWORD under the Worker's Settings → Variables and Secrets to change them.
+// Changing the password signs everyone out.
+const loginUser = (env) => String(env.LOGIN_USER || 'admin');
+const loginPass = (env) => String(env.LOGIN_PASSWORD || '12345');
+const COOKIE = 'ap_session';
+const enc = new TextEncoder();
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function hmac(env, msg) {
+  const key = await crypto.subtle.importKey('raw', enc.encode('ap-tools|' + (env.SESSION_SECRET || '') + '|' + loginUser(env) + '|' + loginPass(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return b64u(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
+}
+async function makeSession(env, user) {
+  const payload = user + '|' + (Date.now() + 30 * 864e5); // 30 days
+  return b64u(enc.encode(payload)) + '.' + (await hmac(env, payload));
+}
+async function readSession(request, env) {
+  const m = (request.headers.get('cookie') || '').match(new RegExp('(?:^|;\\s*)' + COOKIE + '=([^;]+)'));
+  if (!m) return null;
+  const [p64, sig] = m[1].split('.');
+  if (!p64 || !sig) return null;
+  let payload;
+  try { payload = atob(p64.replace(/-/g, '+').replace(/_/g, '/')); } catch { return null; }
+  if ((await hmac(env, payload)) !== sig) return null;
+  const [user, exp] = payload.split('|');
+  if (!(+exp > Date.now()) || user !== loginUser(env)) return null;
+  return user;
+}
+const sameText = (a, b) => { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0); return d === 0; };
+
+async function whoAmI(request, env) {
   let email = (request.headers.get('cf-access-authenticated-user-email') || '').toLowerCase().trim();
   if (!email && env.DEV_USER) email = String(env.DEV_USER).toLowerCase(); // local testing only
+  if (!email) { const u = await readSession(request, env); if (u) return { email: u, role: 'admin' }; }
   if (!email) return null;
   const role = list(env.ADMINS).includes(email) ? 'admin' : list(env.VIEWERS).includes(email) ? 'view' : 'staff';
   return { email, role };
@@ -51,12 +82,25 @@ function merge(a, b) {
 
 export async function onRequest({ request, env, params }) {
   if (!env.DB) return json({ error: 'Database not connected. Add a D1 binding named DB to this Pages project.' }, 500);
-  const me = whoAmI(request, env);
-  if (!me) return json({ error: 'Not signed in. Turn on Cloudflare Access for this site.' }, 401);
-
   const seg = [].concat(params.path || []);
   const route = seg[0] || '';
   const method = request.method;
+
+  if (route === 'login' && method === 'POST') {
+    const b = await request.json().catch(() => ({}));
+    if (!sameText(b.user || '', loginUser(env)) || !sameText(b.password || '', loginPass(env))) {
+      await new Promise((r) => setTimeout(r, 800)); // slow down guessing
+      return json({ error: 'Wrong username or password.' }, 401);
+    }
+    const token = await makeSession(env, loginUser(env));
+    return new Response(JSON.stringify({ ok: true }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store',
+      'set-cookie': `${COOKIE}=${token}; Path=/; Max-Age=${30 * 86400}; HttpOnly; Secure; SameSite=Lax` } });
+  }
+  if (route === 'logout' && method === 'POST')
+    return new Response('{"ok":true}', { headers: { 'content-type': 'application/json', 'set-cookie': `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax` } });
+
+  const me = await whoAmI(request, env);
+  if (!me) return json({ error: 'login required' }, 401);
 
   try {
     // Who am I

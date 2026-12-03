@@ -100,6 +100,43 @@ window.claude = (() => {
     },
   };
   const restore = async (backup) => { const r = await api('POST', 'import', backup); cursor = ''; await sync(); notify(null); return r; };
+  // Login: if the server says "login required", show a sign-in box and wait until it succeeds.
+  let loginP = null;
+  function showLogin() {
+    return new Promise((resolve) => {
+      const box = document.createElement('div');
+      box.id = 'loginbox';
+      box.innerHTML = `<form style="background:var(--bg,#fff);color:var(--ink,#111);border-radius:12px;padding:26px;width:min(360px,92vw);box-shadow:0 10px 40px rgb(0 0 0/.25)">
+        <h2 style="margin:0 0 4px;font-family:'Barlow Condensed',sans-serif">AP Tools portal</h2><p style="margin:0 0 16px;color:#666">Sign in to continue</p>
+        <label style="display:block;font-size:14px;color:#555">Username<input name="u" autocomplete="username" required style="margin-top:4px"></label>
+        <label style="display:block;font-size:14px;color:#555;margin-top:10px">Password<input name="p" type="password" autocomplete="current-password" required style="margin-top:4px"></label>
+        <p class="err" style="color:#b3261e;min-height:20px;margin:8px 0"></p>
+        <button class="btn" style="width:100%">Sign in</button></form>`;
+      Object.assign(box.style, { position: 'fixed', inset: '0', background: 'rgb(0 0 0/.45)', display: 'grid', placeItems: 'center', zIndex: 20 });
+      document.body.append(box);
+      const f = box.querySelector('form');
+      f.u.focus();
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        f.querySelector('.err').textContent = '';
+        try { await api('POST', 'login', { user: f.u.value.trim(), password: f.p.value }); box.remove(); resolve(); }
+        catch (x) { f.querySelector('.err').textContent = x.message || 'Could not sign in.'; f.p.value = ''; f.p.focus(); }
+      };
+    });
+  }
+  async function ensureLogin() {
+    if (loginP) return loginP;
+    loginP = (async () => {
+      for (;;) {
+        try { await api('GET', 'me'); return; }
+        catch (e) { if (e.code !== 'revoked') throw e; await showLogin(); meP = null; }
+      }
+    })();
+    return loginP;
+  }
+  const logout = async () => { try { await api('POST', 'logout'); } catch (e) {} location.reload(); };
+  // a small "Log out" link in the header nav
+  addEventListener('DOMContentLoaded', () => { const nav = document.querySelector('nav'); if (nav) { const a = document.createElement('a'); a.href = '#'; a.textContent = 'Log out'; a.style.marginLeft = 'auto'; a.onclick = (e) => { e.preventDefault(); logout(); }; nav.append(a); } });
   const caps = { db, user, downloads };
-  return { use: async (name) => caps[name] || null, restore };
+  return { use: async (name) => { await ensureLogin(); return caps[name] || null; }, restore, logout };
 })();
