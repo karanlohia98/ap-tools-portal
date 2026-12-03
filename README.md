@@ -58,3 +58,5 @@ D1 free: 5 million rows read and 100,000 rows written per day, 500 MB per databa
 
 ## Changing the page
 `public/index.html` is the whole app (plain HTML/JS, no build step). `src/shim.js` is already inlined into it — it connects the page to `/api`. Push to GitHub and Pages redeploys on its own.
+
+<!-- build trigger 2026-12-03T08:51:29Z -->
