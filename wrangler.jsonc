@@ -1,0 +1,20 @@
+{
+  // Cloudflare Worker: serves public/ and runs the API in src/worker.js
+  "name": "ap-tools-portal",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  // Keep ADMINS / VIEWERS that you set in the dashboard (Settings → Variables) on every deploy
+  "keep_vars": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ap-tools",
+      "database_id": "PASTE-DATABASE-ID-HERE"
+    }
+  ]
+}

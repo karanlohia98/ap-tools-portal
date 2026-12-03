@@ -6,8 +6,8 @@ Runs entirely on Cloudflare's free plan:
 
 | Piece | Cloudflare product |
 |---|---|
-| The page (`public/index.html`) | Pages |
-| Save / load API (`functions/api/[[path]].js`) | Pages Functions |
+| The page (`public/index.html`) | Workers static assets |
+| Save / load API (`src/worker.js` → `functions/api/[[path]].js`) | Workers |
 | Database (`schema.sql`) | D1 |
 | Staff login | Zero Trust → Access |
 
@@ -22,25 +22,23 @@ No server to look after, nothing paid. Data lives in your own Cloudflare account
 2. **Storage & Databases → D1 SQL Database → Create**. Name it `ap-tools`.
 3. Open it → **Console** tab → paste everything from `schema.sql` → **Execute**.
 
-### 2. Put the site online
-1. **Workers & Pages → Create → Pages → Connect to Git** and pick this repository.
-2. Build settings: Framework preset **None**, Build command **(leave empty)**, Build output directory **`public`**.
-3. **Save and Deploy**. You get an address like `ap-tools-portal.pages.dev`.
+### 2. Put the site online (Worker)
+1. **Workers & Pages → Create → Import a repository** and pick this repository. Deploy command: `npx wrangler deploy` (the default).
+2. Copy the **Database ID** of `ap-tools` (D1 → your database → top of the page) into `wrangler.jsonc` in place of `PASTE-DATABASE-ID-HERE` and push. Cloudflare redeploys on every push.
+3. You get an address like `ap-tools-portal.<your-subdomain>.workers.dev`.
 
-### 3. Connect the database and set the owners
-In the Pages project → **Settings**:
-1. **Bindings → Add → D1 database**: Variable name **`DB`**, database **`ap-tools`**.
-2. **Variables and Secrets → Add**:
-   - `ADMINS` = your email (and any editors), comma-separated. They can change settings, company details, lock material usage and restore backups.
-   - `VIEWERS` (optional) = emails that may only look.
-   - Everyone else you let in (step 4) is **staff**: daily entries, orders, bills, customers, materials.
-3. **Deployments → … → Retry deployment** so the settings take effect.
+### 3. Set the owners
+In the Worker → **Settings → Variables and Secrets → Add** (type *Text*):
+- `ADMINS` = your email (and any editors), comma-separated. They can change settings, company details, lock material usage and restore backups.
+- `VIEWERS` (optional) = emails that may only look.
+- Everyone else you let in (step 4) is **staff**: daily entries, orders, bills, customers, materials.
+
+`wrangler.jsonc` has `keep_vars: true`, so these stay in place on every deploy.
 
 ### 4. Turn on login (Cloudflare Access)
 1. **Zero Trust** (left menu) → pick the Free plan if asked.
 2. **Access → Applications → Add an application → Self-hosted**.
-   - Application domain: `ap-tools-portal.pages.dev` (your address from step 2).
-   - Add a second domain `*.ap-tools-portal.pages.dev` so preview links are protected too.
+   - Application domain: your `ap-tools-portal.<subdomain>.workers.dev` address from step 2.
 3. Policy: **Allow**, Include → **Emails** → list everyone who should get in (owner, staff, viewers).
 4. Login method: **One-time PIN** (they type their email and get a code). Save.
 
