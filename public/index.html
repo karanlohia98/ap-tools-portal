@@ -91,6 +91,20 @@ input.err{border-color:var(--bad);outline:2px solid var(--bad)}.bsel{width:auto;
 #modal .acts{display:flex;gap:10px;justify-content:end;margin-top:18px}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;display:flex;gap:12px;align-items:center;z-index:8;max-width:92vw}
 #toast button{color:var(--hi);background:none;border:0;font-weight:600}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,160px),1fr));gap:8px;margin:0 0 14px}
+.tile{text-align:left;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px 12px;color:var(--ink);min-height:58px}
+.tile b{display:block;font:700 17px/1.15 "Barlow Condensed",sans-serif}.tile span{display:block;font-size:13px;color:var(--mut);line-height:1.3}
+.tile.on{border-color:var(--cu);box-shadow:inset 0 0 0 1px var(--cu);background:var(--cu2)}
+.tog{background:var(--card);border:1px solid var(--line);color:var(--ink);min-height:34px;padding:4px 10px;font-size:14px;margin:2px}
+.tog .ic{font-weight:700;margin-right:5px;color:var(--ok)}.tog.off{color:var(--mut)}.tog.off .ic{color:var(--bad)}.tog.off .tx{text-decoration:line-through}
+.dprow{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;padding:8px 0;border-bottom:1px solid var(--line)}.dprow .stg{display:flex;flex-wrap:wrap;gap:0 2px;padding-left:12px}
+:root{--c1:light-dark(#257de0,#338ced);--c2:light-dark(#f47230,#e76624);--c3:light-dark(#00b894,#00a888)}
+.chart{border:1px solid var(--line);border-radius:6px;padding:12px 14px;margin:0 0 12px}
+.chart h3{margin:0 0 2px}.chart .sub{font-size:13px;color:var(--mut);margin:0 0 8px}
+.chart svg{display:block;width:100%;height:auto;overflow:visible;font:13px Barlow,system-ui,sans-serif}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mut);margin:0 0 8px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:5px 9px;border-radius:6px;z-index:10;max-width:280px}
+.kpi.warn b{color:var(--cu)}
 @media(max-width:700px){.rw,.rwp,.rwe{grid-template-columns:minmax(0,1fr) 90px 44px;}.rw .nt{grid-column:1/3}.rw .x{grid-column:3}}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td.r{text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}nav a{padding:10px 12px}}
 @media(prefers-reduced-motion:no-preference){.strip li{transition:border-color .4s}}
@@ -107,6 +121,7 @@ input.err{border-color:var(--bad);outline:2px solid var(--bad)}.bsel{width:auto;
 <main id="main" class="band"><p class="mut">Connecting to your unit's data…</p></main>
 <div id="modal" hidden></div>
 <div id="toast" hidden></div>
+<div id="tip" hidden></div>
 <script>
 // Standalone mode: the page talks to this site's own /api (Cloudflare D1) instead of claude.ai.
 // Provides the same small interface the page already uses: claude.use('db' | 'user' | 'downloads').
@@ -262,10 +277,11 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const today=()=>{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,10)};
 const fdate=s=>{if(!s)return '';const d=new Date(s+'T00:00');return isNaN(d)?esc(s):d.toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})};
 const S={products:{},materials:{},orders:{},entries:{},customers:{},bills:{},company:{},settings:{buffer:10},auditDocs:{}};
-const blankD=()=>({date:today(),prod:{},purchases:[],dispatch:[],adjust:[],expenses:[],note:''});
+const blankD=()=>({date:today(),prod:{},po:{},purchases:[],dispatch:[],adjust:[],expenses:[],note:''});
 const blankOF=()=>({editNo:'',cid:'',date:today(),due:'',note:'',pay:'',del:'Within 30 days',lines:[]});
 const blankMF=()=>({name:'',unit:'pcs',opening:'',rate:'',reorder:''});
 const F={D:blankD(),OF:blankOF(),MF:blankMF(),ME:null,PE:null,CF:null,BF:null,CO:null,billN:40,ET:'prod',EP:'',ST:{buffer:''},logN:40,auditN:30,PM:new Date().toISOString().slice(0,7)};
+try{F.OV=localStorage.getItem('ap-ov')||'all'}catch(e){F.OV='all'}
 try{const s=JSON.parse(localStorage.getItem('ap-eod-draft')||'null');if(s&&s.prod)F.D=Object.assign(blankD(),s,{expenses:s.expenses||[]})}catch(e){}
 const saveDraft=()=>{try{localStorage.setItem('ap-eod-draft',JSON.stringify(F.D))}catch(e){}};
 let db=null,user=null,me=null,canWrite=true,ready=false;const NAMES={};
@@ -286,18 +302,21 @@ const mName=k=>{const [m,b]=String(k).split('|');return ((S.materials[m]||{}).na
 const mUnit=k=>(S.materials[mBase(k)]||{}).unit||'';
 const custBrand=o=>String((S.customers[(o||{}).cid]||{}).brand||'').trim();
 const stageBS=(p,sid)=>(p.bom||[]).some(b=>b.s===sid&&isBS(b.m));
+// The step whose completions count as "finished": the finished-goods step if set, else the last step.
+const outStage=p=>{const st=p.stages||[];return st.some(s=>s.id===p.fgAfter)?p.fgAfter:(st.length?st[st.length-1].id:'')};
 function calc(extra,extraOrder){
   const M={},P={},O={};
   const mk=(k)=>{if(M[k])return M[k];const m=S.materials[mBase(k)];if(!m)return null;const [,br]=k.split('|');const op=br?num((m.openingBy||{})[br]):num(m.opening);
     return M[k]={opening:op,bought:0,used:0,adj:0,need:0,val:op*num(m.rate),pq:num(m.rate)?op:0,lastRate:num(m.rate),lastDate:'',brand:br||''}};
   for(const [id,m] of Object.entries(S.materials)){mk(id);if(m.bs)for(const br of brands())mk(id+'|'+br)}
-  for(const [id,p] of Object.entries(S.products)){const pp=P[id]={done:{},rej:{},disp:0,fgOpen:num(p.openingFG),openRem:0};(p.stages||[]).forEach(s=>{pp.done[s.id]=0;pp.rej[s.id]=0})}
+  for(const [id,p] of Object.entries(S.products)){const pp=P[id]={done:{},rej:{},daily:{},disp:0,fgOpen:num(p.openingFG),openRem:0};(p.stages||[]).forEach(s=>{pp.done[s.id]=0;pp.rej[s.id]=0})}
   const ORD=extraOrder?Object.assign({},S.orders,Object.fromEntries([].concat(extraOrder).map(o=>[o.id,o]))):S.orders;
   for(const [id,o] of Object.entries(ORD))O[id]={del:num(o.openingDelivered)};
   const ents=Object.values(S.entries);if(extra)ents.push(extra);
   for(const e of ents){
     for(const l of e.production||[]){const p=S.products[l.p],pp=P[l.p];if(!p||!pp||!(l.s in pp.done))continue;
       pp.done[l.s]+=num(l.d);pp.rej[l.s]+=num(l.r);
+      if(l.s===outStage(p)){pp.daily[e.date]=(pp.daily[e.date]||0)+num(l.d);if(l.o&&O[l.o])O[l.o].made=(O[l.o].made||0)+num(l.d)}
       for(const b of bomFor(p,e.date))if(b.s===l.s){const m=mk(mkey(b.m,l.b));if(m)m.used+=(num(l.d)+num(l.r))*num(b.q)}}
     for(const l of e.purchases||[]){const m=mk(mkey(l.m,l.brand));if(!m)continue;m.bought+=num(l.q);m.val+=num(l.q)*num(l.rate);if(num(l.rate))m.pq+=num(l.q);if(num(l.rate)&&e.date>=m.lastDate){m.lastRate=num(l.rate);m.lastDate=e.date}}
     for(const l of e.adjust||[]){const m=mk(mkey(l.m,l.brand));if(m)m.adj+=num(l.q)}
@@ -338,22 +357,86 @@ const view=()=>{const h=location.hash.slice(1);return views.includes(h)?h:'overv
 // pieces past the last step are pending delivery (the "<<" mark in the AP Tools sheet).
 function stepInfo(p,pp){const st=p.stages||[],k=st.findIndex(s=>s.id===p.fgAfter);let fgw=0;
   st.forEach((s,i)=>{if(k>=0&&i>k)fgw+=Math.max(0,pp.wait[i]||0)});return {k,fgw,inproc:pp.wip-fgw}}
-R.overview=C=>{
-  const prods=sorted(S.products),last=Object.values(S.entries).map(e=>e.date).sort().pop();
-  let h=`<div class="rowhead" style="margin-top:4px"><h2>Production process</h2><span class="mut" style="font-size:14px">${last?`Last daily entry ${fdate(last)}${last<today()?' — today’s not in yet':''}`:'No daily entries yet'}</span></div>
-  <p class="mut" style="font-size:13px;margin:0 0 10px">Each box shows pieces waiting at that step. <span class="pill">Finished goods</span> = made and tested, still to be printed/packed. <span class="pill done">Pending delivery</span> = packed and ready to dispatch.</p>`;
-  if(!prods.length)return h+`<p class="mut">No products yet. Add them under <a href="#products">Products and process</a>.</p>`;
-  const zero=([pid,p])=>{const pp=C.P[pid],st=p.stages||[];return !(st.length&&pp.done[st[0].id])&&pp.wait.every(w=>!w)&&!pp.fg};
-  const shown=prods.filter(x=>!zero(x)),hidden=prods.filter(zero);
-  if(!shown.length)h+=`<p class="mut">Nothing in production yet. Products appear here once a daily entry records work on them.</p>`;
-  if(hidden.length)h+=`<p class="mut" style="font-size:13px;margin:0 0 8px">Not shown (all zero): ${hidden.map(([,p])=>esc(p.name)).join(', ')}.</p>`;
-  for(const [pid,p] of shown){const pp=C.P[pid],st=p.stages||[],{k,fgw,inproc}=stepInfo(p,pp);const mx=Math.max(1,...pp.wait.map(w=>w||0));
-    h+=`<div class="line"><div class="lh"><b>${esc(p.name)}</b><span class="mut">${fmt(inproc)} in process${k>=0?` · ${fmt(fgw)} finished goods`:''} · <b>${fmt(pp.fg)}</b> pending delivery · ${fmt(pp.openRem)} on open orders${pp.rejTotal?` · ${fmt(pp.rejTotal)} rejected so far`:''}</span></div><ol class="strip">`+
-    st.map((s,i)=>{const fgz=k>=0&&i>k;return i===0?`<li class="first"><span class="n">${fmt(pp.done[s.id])}</span><span class="sn">${esc(s.name)} (done)</span></li>`
+// ---- Dashboard settings: which products and which process steps the overview shows (hidden ones still count everywhere)
+const dashS=()=>S.settings.dash||{};
+const pShown=pid=>!(dashS().hp||{})[pid];
+const sShown=(pid,sid)=>!((dashS().hs||{})[pid]||{})[sid];
+const z0=v=>Math.max(0,v||0);
+function pnums(pid,C){const p=S.products[pid],pp=C.P[pid],{k,fgw,inproc}=stepInfo(p,pp);const fgAll=z0(fgw)+z0(pp.fg);
+  return {p,pp,k,fgw:z0(fgw),inproc:z0(inproc),ready:z0(pp.fg),fgAll,orders:pp.openRem,toMake:Math.max(0,pp.openRem-fgAll),rej:pp.rejTotal}}
+const isZero=(pid,C)=>{const p=S.products[pid],pp=C.P[pid],st=p.stages||[];return !(st.length&&pp.done[st[0].id])&&pp.wait.every(w=>!w)&&!pp.fg};
+const isoD=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const daysBack=n=>{const out=[],d=new Date(today()+'T00:00');d.setDate(d.getDate()-n+1);for(let i=0;i<n;i++){out.push(isoD(d));d.setDate(d.getDate()+1)}return out};
+function dispSince(pid,from){let q=0;for(const e of Object.values(S.entries))if(e.date>=from)for(const l of e.dispatch||[])if(l.p===pid)q+=num(l.q);return q}
+const tileBtn=(act,id,title,sub,on)=>`<button class="tile ${on?'on':''}" data-act="${act}" data-id="${esc(id)}" aria-pressed="${on}"><b>${esc(title)}</b><span>${sub}</span></button>`;
+const kfig=(l,v,cls='')=>`<div class="kpi ${cls}"><b>${v}</b><span>${l}</span></div>`;
+const legendH=items=>`<div class="legend">${items.map(([n,c])=>`<span><i style="background:var(${c})"></i>${esc(n)}</span>`).join('')}</div>`;
+const cut=(t,n=24)=>{t=String(t);return t.length>n?t.slice(0,n-1)+'…':t};
+
+// ---- Charts (plain SVG). Bars keep the process order; values printed on the chart; hover shows the detail.
+function hbarChart(rows,label){const W=600,lw=180,rh=30,pw=W-lw-64,mx=Math.max(1,...rows.map(r=>r.v)),H=rows.length*rh;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}" style="max-width:${W*1.3}px">`+rows.map((r,i)=>{const y=i*rh,w=r.v>0?Math.max(3,r.v/mx*pw):0;
+    return `<g data-tip="${esc(r.label)}: ${fmt(r.v)} pcs — ${esc(r.gl)}"><rect x="0" y="${y}" width="${W}" height="${rh}" fill="transparent"/><text x="${lw-10}" y="${y+rh/2+4}" text-anchor="end" style="fill:var(--ink)">${esc(cut(r.label))}</text>${w?`<rect x="${lw}" y="${y+6}" width="${w.toFixed(1)}" height="${rh-12}" rx="3" style="fill:var(${r.c})"/>`:''}<text x="${(lw+w+6).toFixed(1)}" y="${y+rh/2+4}" style="fill:var(--ink);font-variant-numeric:tabular-nums">${fmt(r.v)}</text></g>`}).join('')+
+    `<line x1="${lw}" x2="${lw}" y1="0" y2="${H}" style="stroke:var(--mut)"/></svg>`}
+function stackChart(rows,segs,label){const W=600,lw=150,rh=34,pw=W-lw-64,mx=Math.max(1,...rows.map(r=>r.vals.reduce((a,b)=>a+b,0))),H=rows.length*rh;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}" style="max-width:${W*1.3}px">`+rows.map((r,i)=>{const y=i*rh;let x=lw;const tot=r.vals.reduce((a,b)=>a+b,0);const nz=r.vals.map((v,j)=>v>0?j:-1).filter(j=>j>=0),lastJ=nz[nz.length-1];
+    const parts=r.vals.map((v,j)=>{if(!(v>0))return '';const w=v/mx*pw,dw=Math.max(2,j===lastJ?w:w-2);const o=`<rect x="${x.toFixed(1)}" y="${y+7}" width="${dw.toFixed(1)}" height="${rh-14}" rx="3" style="fill:var(${segs[j].c})" data-tip="${esc(r.label)} — ${esc(segs[j].name)}: ${fmt(v)} pcs"/>`;x+=w;return o}).join('');
+    return `<g data-tip="${esc(r.label)}: ${r.vals.map((v,j)=>`${segs[j].name} ${fmt(v)}`).join(' · ')}"><rect x="0" y="${y}" width="${W}" height="${rh}" fill="transparent"/><text x="${lw-10}" y="${y+rh/2+4}" text-anchor="end" style="fill:var(--ink)">${esc(cut(r.label,20))}</text>${parts}<text x="${(x+6).toFixed(1)}" y="${y+rh/2+4}" style="fill:var(--ink);font-weight:600;font-variant-numeric:tabular-nums">${fmt(tot)}</text></g>`}).join('')+
+    `<line x1="${lw}" x2="${lw}" y1="0" y2="${H}" style="stroke:var(--mut)"/></svg>`}
+const niceMax=v=>{if(v<=0)return 10;const p=10**Math.floor(Math.log10(v));return Math.ceil(v/p*2)/2*p};
+function colChart(days,label){const W=600,H=200,l=40,b=26,t=18,pw=W-l-6,ph=H-b-t,n=days.length,cw=pw/n,mx=niceMax(Math.max(0,...days.map(d=>d.v)));
+  let g=[0,mx/2,mx].map(v=>{const y=t+ph-v/mx*ph;return `<line x1="${l}" x2="${W}" y1="${y}" y2="${y}" style="stroke:var(--line)"/><text x="${l-6}" y="${y+4}" text-anchor="end" style="fill:var(--mut);font-size:12px">${fmt(v)}</text>`}).join('');
+  g+=days.map((d,i)=>{const x=l+i*cw,h=d.v/mx*ph,dt=new Date(d.date+'T00:00');const lab=dt.toLocaleDateString('en-IN',{day:'numeric',month:'short'});
+    return `<g data-tip="${esc(dt.toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'}))}: ${fmt(d.v)} pcs"><rect x="${x}" y="${t}" width="${cw}" height="${ph+b}" fill="transparent"/>${d.v>0?`<rect x="${(x+3).toFixed(1)}" y="${(t+ph-h).toFixed(1)}" width="${(cw-6).toFixed(1)}" height="${h.toFixed(1)}" rx="3" style="fill:var(--c1)"/><text x="${(x+cw/2).toFixed(1)}" y="${(t+ph-h-4).toFixed(1)}" text-anchor="middle" style="fill:var(--ink);font-size:11px">${fmt(d.v)}</text>`:''}${i%2===(n-1)%2?`<text x="${(x+cw/2).toFixed(1)}" y="${H-8}" text-anchor="middle" style="fill:var(--mut);font-size:11px">${esc(lab)}</text>`:''}</g>`}).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}" style="max-width:${W*1.3}px">${g}<line x1="${l}" x2="${W}" y1="${t+ph}" y2="${t+ph}" style="stroke:var(--mut)"/></svg>`}
+
+function stripHtml(pid,C,withHead){const p=S.products[pid],pp=C.P[pid],st=p.stages||[],n=pnums(pid,C),k=n.k;const mx=Math.max(1,...pp.wait.map(w=>w||0));
+  let h=`<div class="line">`;
+  if(withHead)h+=`<div class="lh"><b>${esc(p.name)}</b><span class="mut">${fmt(n.inproc)} in process${k>=0?` · ${fmt(n.fgAll)} finished goods`:''} · <b>${fmt(n.ready)}</b> ready to dispatch · ${fmt(n.orders)} on open orders${n.rej?` · ${fmt(n.rej)} rejected so far`:''}</span></div>`;
+  h+=`<ol class="strip">`+st.map((s,i)=>{if(!sShown(pid,s.id))return '';const fgz=k>=0&&i>k;return i===0?`<li class="first"><span class="n">${fmt(pp.done[s.id])}</span><span class="sn">${esc(s.name)} (done)</span></li>`
       :`<li class="${fgz?'fgz':''}${fgz&&i===k+1?' fgstart':''}" style="--h:${Math.max(0,(pp.wait[i]||0)/mx).toFixed(2)}">${fgz&&i===k+1?'<span class="tag">Finished goods</span>':''}<span class="n ${pp.wait[i]<0?'bad':''}">${fmt(pp.wait[i])}</span><span class="sn">${esc(s.name)}${fgz?' pending':''}</span></li>`}).join('')+
-    `<li class="fg"><span class="tag">Pending delivery</span><span class="n">${fmt(pp.fg)}</span><span class="sn">ready to dispatch</span></li></ol></div>`}
-  return h;
+    `<li class="fg"><span class="tag">Ready to dispatch</span><span class="n">${fmt(pp.fg)}</span><span class="sn">stays until delivered</span></li></ol></div>`;
+  return h}
+
+function dashEditor(){const ps=sorted(S.products);const ro=canAdmin?'':'disabled';
+  return `<div class="card"><h3>Choose what the overview shows</h3><p class="mut" style="font-size:14px;margin:4px 0 6px">Tap to switch between ✓ shown and ✗ hidden. Hidden products and steps still count in stock, orders and bills.${canAdmin?'':' Only the owner can change this.'}</p>`+
+    ps.map(([pid,p])=>{const on=pShown(pid);return `<div class="dprow"><button class="tog ${on?'':'off'}" data-act="dash-p" data-id="${esc(pid)}" aria-pressed="${on}" ${ro}><span class="ic">${on?'✓':'✗'}</span><b class="tx">${esc(p.name)}</b></button>${on?`<div class="stg">${(p.stages||[]).map(s=>{const so=sShown(pid,s.id);return `<button class="tog ${so?'':'off'}" data-act="dash-s" data-p="${esc(pid)}" data-s="${esc(s.id)}" aria-pressed="${so}" ${ro}><span class="ic">${so?'✓':'✗'}</span><span class="tx">${esc(s.name)}</span></button>`}).join('')}</div>`:''}</div>`}).join('')+
+    `<div style="margin-top:10px"><button class="btn" data-act="dash-edit">Done</button></div></div>`}
+
+R.overview=C=>{
+  const all=sorted(S.products),vis=all.filter(([pid])=>pShown(pid)),last=Object.values(S.entries).map(e=>e.date).sort().pop();
+  if(F.OV!=='all'&&!vis.some(([pid])=>pid===F.OV))F.OV='all';
+  let h=`<div class="rowhead" style="margin-top:4px"><h2>Overview</h2><span class="mut" style="font-size:14px">${last?`Last daily entry ${fdate(last)}${last<today()?' — today’s not in yet':''}`:'No daily entries yet'}</span><button class="btn2 sm" data-act="dash-edit">${F.DE?'Close settings':'Choose what to show'}</button></div>`;
+  if(!all.length)return h+`<p class="mut">No products yet. Add them under <a href="#products">Products and process</a>.</p>`;
+  if(F.DE)h+=dashEditor();
+  if(!vis.length)return h+`<p class="mut">Every product is hidden. Use “Choose what to show”.</p>`;
+  h+=`<div class="tiles">`+tileBtn('ov','all','All products',`${vis.length} product${vis.length>1?'s':''}`,F.OV==='all')+
+    vis.map(([pid,p])=>{const n=pnums(pid,C);return tileBtn('ov',pid,p.name,`${fmt(n.inproc)} in process · ${fmt(n.fgAll)} finished`,F.OV===pid)}).join('')+`</div>`;
+  return h+(F.OV==='all'?ovAll(C,vis):ovOne(C,F.OV));
 };
+const SEGS=[{name:'In process',c:'--c1'},{name:'Finished goods, being printed/packed',c:'--c2'},{name:'Ready to dispatch',c:'--c3'}];
+function ovAll(C,vis){
+  const N=vis.map(([pid,p])=>[pid,p,pnums(pid,C)]),sum=k=>N.reduce((a,x)=>a+x[2][k],0),since=daysBack(30)[0];
+  let h=`<div class="kpis">${kfig('in process',fmt(sum('inproc')))}${kfig('finished goods (until delivered)',fmt(sum('fgAll')))}${kfig('ready to dispatch',fmt(sum('ready')))}${kfig('on open orders',fmt(sum('orders')))}${kfig('still to make for orders',fmt(sum('toMake')),sum('toMake')>0?'warn':'')}</div>`;
+  const nz=N.filter(([pid])=>!isZero(pid,C)),hid=N.filter(([pid])=>isZero(pid,C));
+  if(nz.length)h+=`<div class="chart" style="margin-top:12px"><h3>Where the pieces are, by product</h3><p class="sub">Pieces in process, finished and waiting to be printed/packed, and ready to dispatch. Hover a bar for numbers.</p>${legendH(SEGS.map(s=>[s.name,s.c]))}${stackChart(nz.map(([,p,n])=>({label:p.name,vals:[n.inproc,n.fgAll-n.ready,n.ready]})),SEGS,'Pieces by stage group for each product')}</div>`;
+  h+=`<h2>Finished goods</h2><p class="mut" style="font-size:13px;margin:-4px 0 8px">Finished goods stay counted until a dispatch is entered against an order.</p><table class="t stack"><thead><tr><th>Product</th><th class="r">In process</th><th class="r">Finished goods</th><th class="r">Ready to dispatch</th><th class="r">On open orders</th><th class="r">Still to make</th><th class="r">Dispatched, 30 days</th></tr></thead><tbody>`+
+    N.map(([pid,p,n])=>`<tr><td><button class="lk" style="padding:0;min-height:0" data-act="ov" data-id="${esc(pid)}">${esc(p.name)}</button></td><td class="r">${fmt(n.inproc)}</td><td class="r"><b>${fmt(n.fgAll)}</b></td><td class="r">${fmt(n.ready)}</td><td class="r">${fmt(n.orders)}</td><td class="r">${n.toMake?`<b class="bad">${fmt(n.toMake)}</b>`:'—'}</td><td class="r">${fmt(dispSince(pid,since))}</td></tr>`).join('')+`</tbody></table>`;
+  h+=`<h2>Production process</h2><p class="mut" style="font-size:13px;margin:-4px 0 10px">Each box shows pieces waiting at that step.</p>`+nz.map(([pid])=>stripHtml(pid,C,true)).join('');
+  if(hid.length)h+=`<p class="mut" style="font-size:13px">Nothing in production: ${hid.map(([,p])=>esc(p.name)).join(', ')}.</p>`;
+  return h}
+function ovOne(C,pid){const n=pnums(pid,C),{p,pp,k}=n,st=p.stages||[],outS=st.find(s=>s.id===outStage(p))||{};
+  let h=`<div class="kpis">${kfig('in process',fmt(n.inproc))}${kfig('finished goods (until delivered)',fmt(n.fgAll))}${kfig('ready to dispatch',fmt(n.ready))}${kfig('on open orders',fmt(n.orders))}${kfig('still to make for orders',fmt(n.toMake),n.toMake>0?'warn':'')}${kfig('rejected so far',fmt(n.rej))}</div>`;
+  h+=`<h2>Process</h2>`+stripHtml(pid,C,false);
+  const rows=st.map((s,i)=>i===0||!sShown(pid,s.id)?null:{label:s.name,v:z0(pp.wait[i]),c:k>=0&&i>k?'--c2':'--c1',gl:k>=0&&i>k?'finished goods, being printed/packed':'in process'}).filter(Boolean);
+  rows.push({label:'Ready to dispatch',v:n.ready,c:'--c3',gl:'ready to dispatch'});
+  const days=daysBack(14).map(d=>({date:d,v:pp.daily[d]||0})),tot=days.reduce((a,d)=>a+d.v,0);
+  h+=`<div class="cols2" style="margin-top:12px"><div class="chart"><h3>Where the pieces are now</h3><p class="sub">Pieces waiting at each step, in process order</p>${legendH(SEGS.filter((s,j)=>j!==1||k>=0).map(s=>[s.name,s.c]))}${hbarChart(rows,'Pieces waiting at each step')}</div>
+    <div class="chart"><h3>Pieces finished per day</h3><p class="sub">Completed at “${esc(outS.name||'last step')}”, last 14 days · ${fmt(tot)} in all</p>${colChart(days,'Pieces finished per day')}</div></div>`;
+  const ol=Object.entries(S.orders).filter(([id,o])=>o.p===pid&&!o.closed&&C.O[id].rem>0).sort((a,b)=>(parseInt(a[1].no)||0)-(parseInt(b[1].no)||0));
+  h+=`<h2>Open orders for ${esc(p.name)}</h2>`+(ol.length?`<table class="t stack"><thead><tr><th>Order</th><th>Customer</th><th>Due</th><th class="r">Ordered</th><th class="r">Delivered</th><th class="r">Remaining</th><th class="r">Made for it</th></tr></thead><tbody>${ol.map(([id,o])=>{const c=C.O[id];return `<tr><td>#${esc(o.no)}</td><td>${esc(custName(o))}</td><td>${o.due?`<span class="${o.due<today()?'bad':''}">${fdate(o.due)}</span>`:'—'}</td><td class="r">${fmt(num(o.qty))}</td><td class="r">${fmt(c.del)}</td><td class="r"><b>${fmt(c.rem)}</b></td><td class="r">${c.made?fmt(c.made):'—'}</td></tr>`}).join('')}</tbody></table><p class="mut" style="font-size:13px">“Made for it” counts daily entries tagged with that order.</p>`:'<p class="mut">No open orders for this product.</p>');
+  return h}
+
 function buyList(C){return Object.keys(C.M).filter(k=>!(isBS(k)&&!C.M[k].brand)&&(C.M[k].short>0||C.M[k].low)).sort((a,b)=>mName(a).localeCompare(mName(b))).map(k=>[k,{name:mName(k),unit:mUnit(k)}])}
 function buyTable(C,list){let tot=0;
   const rows=list.map(([id,m])=>{const c=C.M[id],buy=Math.ceil(c.short*100)/100,cost=buy*c.lastRate;tot+=cost;return `<tr><td>${esc(m.name)}${c.orderShort>0?' <span class="pill buy">Short</span>':''}</td><td class="r">${fmt(c.stock)} ${esc(m.unit)}</td><td class="r">${fmt(c.need)}</td><td class="r">${fmt(c.buf)}</td><td class="r"><b>${fmt(buy)}</b></td><td class="r">${c.lastRate?rs(cost):'<span class="mut">no price yet</span>'}</td></tr>`}).join('');
@@ -361,6 +444,18 @@ function buyTable(C,list){let tot=0;
 const status=c=>c.short>0?`<span class="pill buy">Buy</span>`:c.low?`<span class="pill low">Low</span>`:c.stock<0?`<span class="pill low">Negative</span>`:`<span class="pill">OK</span>`;
 
 
+// Most recent day before `before` with production for this product.
+function lastProd(pid,before){let date='';for(const e of Object.values(S.entries))if(e.date<before&&e.date>date&&(e.production||[]).some(l=>l.p===pid))date=e.date;
+  if(!date)return null;const by={};for(const e of Object.values(S.entries))if(e.date===date)for(const l of e.production||[])if(l.p===pid){const x=by[l.s]??={d:0,r:0,a:0};x.d+=num(l.d);x.r+=num(l.r);if(l.a)x.a+=num(l.d)}
+  return {date,by}}
+const lastCell=(LP,sid)=>{const x=LP&&LP.by[sid];if(!x)return '—';return `${fmt(x.d)}${x.r?` <span class="bad">(${fmt(x.r)} rej.)</span>`:''}${x.a?` <span title="${fmt(x.a)} assumed from a later step">*</span>`:''}`};
+// If more pieces are entered at a step than were waiting there, count the extra as done at the earlier steps.
+function autoFill(e){const A=calc();
+  for(const [pid,p] of Object.entries(S.products)){const ls=e.production.filter(l=>l.p===pid);if(!ls.length)continue;const st=p.stages||[];
+    const dr=st.map(s=>ls.filter(l=>l.s===s.id).reduce((a,l)=>a+l.d+l.r,0)),dd=st.map(s=>ls.filter(l=>l.s===s.id).reduce((a,l)=>a+l.d,0)),au=st.map(()=>0);
+    for(let k=st.length-1;k>0;k--){const need=dr[k]+au[k],avail=Math.max(0,A.P[pid].wait[k]||0)+dd[k-1];if(need>avail)au[k-1]=need-avail}
+    const br=(ls.find(l=>l.b)||{}).b,o=(ls.find(l=>l.o)||{}).o;
+    st.forEach((s,i)=>{if(au[i]>0){const l={p:pid,s:s.id,d:au[i],r:0,a:1};if(stageBS(p,s.id)&&br)l.b=br;if(o)l.o=o;e.production.push(l)}})}}
 R.eod=C=>{
   const prods=sorted(S.products),D=F.D;
   if(!F.EP||!S.products[F.EP])F.EP=(prods.find(([pid])=>C.P[pid].wip>0)||prods[0]||[''])[0];
@@ -382,14 +477,16 @@ R.eod=C=>{
     if(!prods.length)h+=`<p class="mut">Add products under <a href="#products">Products and process</a> first.</p>`;
     else{
       h+=`<div class="chips">${prods.map(([pid,p])=>{const n=Object.values(D.prod[pid]||{}).filter(v=>num(v.d)||num(v.r)).length;return `<button class="chip ${pid===F.EP?'on':''}" data-act="ep" data-id="${esc(pid)}">${esc(p.name)} <span class="mut">${fmt(C.P[pid].wip)} in process</span>${n?` <span class="badge">${n}</span>`:''}</button>`}).join('')}</div>`;
-      const pid=F.EP,p=S.products[pid],st=p.stages||[],pp=C.P[pid];
-      h+=`<table class="t stack tight"><thead><tr><th>Stage → next</th><th class="r">Waiting</th><th class="r">Passed on</th><th class="r">Rejected</th></tr></thead><tbody>`+
+      const pid=F.EP,p=S.products[pid],st=p.stages||[],pp=C.P[pid],LP=lastProd(pid,D.date||today());
+      const pol=Object.entries(S.orders).filter(([id,o])=>o.p===pid&&!o.closed&&C.O[id].rem>0).sort((a,b)=>(parseInt(a[1].no)||0)-(parseInt(b[1].no)||0)),po=(D.po||{})[pid]||'';
+      h+=`<div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:end;margin:0 0 10px"><label style="max-width:420px;flex:1 1 260px">For order (optional)<select id="po-${esc(pid)}" data-bind="D.po.${esc(pid)}"><option value="">Not for a particular order</option>${pol.map(([id,o])=>`<option value="${esc(id)}" ${id===po?'selected':''}>#${esc(o.no)} ${esc(custName(o))} — ${fmt(C.O[id].rem)} left</option>`).join('')}</select></label>${LP?`<button class="btn2 sm" data-act="copy-last" data-id="${esc(pid)}">Same as ${esc(new Date(LP.date+'T00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'}))}</button>`:''}</div>`;
+      h+=`<table class="t stack tight"><thead><tr><th>Step → next</th><th class="r">Waiting now</th><th class="r">${LP?`Last entry <span style="font-weight:400">${esc(new Date(LP.date+'T00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'}))}</span>`:'Last entry'}</th><th class="r">Done today</th><th class="r">Rejected</th></tr></thead><tbody>`+
     st.map((s,i)=>{const bs=stageBS(p,s.id),keys=[s.id,...Object.keys(D.prod[pid]||{}).filter(k=>k.startsWith(s.id+'~'))];
       const nx=i<st.length-1?st[i+1].name:'pending delivery';
       const bsel=key=>{const v=((D.prod[pid]||{})[key])||{};return `<select class="bsel" id="${esc(`i-${pid}-${key}-b`)}" data-bind="${esc(`D.prod.${pid}.${key}.b`)}" aria-label="Brand"><option value="">Brand…</option>${brands().map(x=>`<option ${x===v.b?'selected':''}>${esc(x)}</option>`).join('')}</select>`};
       const ins=key=>{const v=((D.prod[pid]||{})[key])||{},k=`D.prod.${pid}.${key}`;return `<td class="r"><input class="q" id="${esc(`i-${pid}-${key}-d`)}" inputmode="decimal" data-bind="${esc(k+'.d')}" value="${esc(v.d??'')}" aria-label="${esc(s.name)} done"></td><td class="r"><input class="q" id="${esc(`i-${pid}-${key}-r`)}" inputmode="decimal" data-bind="${esc(k+'.r')}" value="${esc(v.r??'')}" aria-label="${esc(s.name)} rejected"></td>`};
-      return keys.map((key,j)=>j===0?`<tr><td>${i+1}. ${esc(s.name)} <span class="mut" style="font-size:13px">→ ${esc(nx)}</span>${bs?`<div style="display:flex;gap:6px;align-items:center;margin-top:4px">${bsel(key)}<button class="lk" data-act="split" data-p="${esc(pid)}" data-s="${esc(s.id)}" title="Another brand at this stage">+ brand</button></div>`:''}</td><td class="r">${i?`${fmt(pp.wait[i])}${pp.wait[i]>0?`<button class="btn2 all" data-act="all" data-p="${esc(pid)}" data-s="${esc(s.id)}" data-n="${pp.wait[i]}" title="Pass on all waiting">All</button>`:''}`:'<span class="mut">from raw material</span>'}</td>${ins(key)}</tr>`
-        :`<tr><td style="padding-left:24px"><div style="display:flex;gap:6px;align-items:center">↳ ${bsel(key)}<button class="lk" data-act="unsplit" data-p="${esc(pid)}" data-s="${esc(key)}" aria-label="Remove">✕</button></div></td><td></td>${ins(key)}</tr>`).join('')}).join('')+`</tbody></table><p class="flow">Pieces only move forward. A stage can pass on only what is waiting at it (plus what arrived today). “All” moves everything waiting. ${fmt(pp.fg)} pieces pending delivery.</p>`;}
+      return keys.map((key,j)=>j===0?`<tr><td>${i+1}. ${esc(s.name)} <span class="mut" style="font-size:13px">→ ${esc(nx)}</span>${bs?`<div style="display:flex;gap:6px;align-items:center;margin-top:4px">${bsel(key)}<button class="lk" data-act="split" data-p="${esc(pid)}" data-s="${esc(s.id)}" title="Another brand at this stage">+ brand</button></div>`:''}</td><td class="r">${i?`${fmt(pp.wait[i])}${pp.wait[i]>0?`<button class="btn2 all" data-act="all" data-p="${esc(pid)}" data-s="${esc(s.id)}" data-n="${pp.wait[i]}" title="Pass on all waiting">All</button>`:''}`:'<span class="mut">from raw material</span>'}</td><td class="r mut">${lastCell(LP,s.id)}</td>${ins(key)}</tr>`
+        :`<tr><td style="padding-left:24px"><div style="display:flex;gap:6px;align-items:center">↳ ${bsel(key)}<button class="lk" data-act="unsplit" data-p="${esc(pid)}" data-s="${esc(key)}" aria-label="Remove">✕</button></div></td><td></td><td></td>${ins(key)}</tr>`).join('')}).join('')+`</tbody></table><p class="flow">Enter the pieces that finished each step today; you can fill in any step. If more pieces finish a step than were waiting there, the extra pieces are counted as done at the earlier steps too (raw material is used for them). Finished goods stay counted until dispatched. ${fmt(pp.fg)} pieces ready to dispatch.</p>`;}
   }else if(F.ET==='purchases'){ensure('purchases');
     h+=`<p class="flow">Material that came in today, with price per unit before GST. Last price is filled in.</p><div class="rows">`+
     D.purchases.map((r,i)=>{const mm=S.materials[mBase(r.m||'')]||{},c=C.M[r.m];if(r.m&&!r.rf&&(r.rate==null||r.rate==='')&&c&&c.lastRate){r.rate=String(c.lastRate)}if(r.m)r.rf=1;
@@ -408,11 +505,12 @@ R.eod=C=>{
 const expCats=()=>{const set=new Set(['Labour wages','Staff salary','Electricity','Rent','Machine repair','Transport','Diesel / fuel','Tea and refreshments','Other']);for(const e of Object.values(S.entries))for(const x of e.expenses||[])if(x.c)set.add(x.c);return [...set]};
 function draftEntry(){
   const D=F.D,e={date:D.date||today(),production:[],purchases:[],dispatch:[],adjust:[],expenses:[],note:String(D.note||'').trim()};
-  for(const [p,ss] of Object.entries(D.prod))for(const [k,v] of Object.entries(ss)){const d=num(v.d),r=num(v.r),s=k.split('~')[0];if((d||r)&&S.products[p]){const l={p,s,d,r};if(v.b)l.b=v.b;e.production.push(l);Object.defineProperty(l,'k',{value:k,enumerable:false})}}
+  for(const [p,ss] of Object.entries(D.prod))for(const [k,v] of Object.entries(ss)){const d=num(v.d),r=num(v.r),s=k.split('~')[0];if((d||r)&&S.products[p]){const l={p,s,d,r};if(v.b)l.b=v.b;{const o=(D.po||{})[p];if(o&&S.orders[o])l.o=o}e.production.push(l);Object.defineProperty(l,'k',{value:k,enumerable:false})}}
   for(const r of D.purchases)if(r.m&&num(r.q))e.purchases.push({m:mBase(r.m),brand:String(r.m).split('|')[1]||'',q:num(r.q),rate:num(r.rate),note:String(r.note||'').trim()});
   for(const r of D.expenses||[])if(num(r.amt))e.expenses.push({c:String(r.c||'').trim(),amt:num(r.amt),note:String(r.note||'').trim()});
   for(const r of D.adjust)if(r.m&&num(r.q))e.adjust.push({m:mBase(r.m),brand:String(r.m).split('|')[1]||'',q:num(r.q),note:String(r.note||'').trim()});
   for(const r of D.dispatch)if(r.o&&num(r.q)){const o=S.orders[r.o];if(o)e.dispatch.push({o:r.o,p:o.p,q:num(r.q),rate:num(o.rate),note:String(r.note||'').trim()})}
+  if(!e.production.some(l=>l.d<0||l.r<0))autoFill(e);
   return e;
 }
 function checkDraft(e){
@@ -420,7 +518,7 @@ function checkDraft(e){
   const neg=[...e.production.filter(l=>l.d<0||l.r<0),...e.purchases.filter(l=>l.q<0||l.rate<0),...e.dispatch.filter(l=>l.q<0),...e.expenses.filter(l=>l.amt<0)];
   if(neg.length)err.push('Numbers can’t be negative here. To reduce stock, use Stock corrections.');
   for(const l of e.purchases)if(!(l.rate>0))err.push(`Enter the price per unit for ${mName(mkey(l.m,l.brand))}.`);
-  for(const l of e.production){const p=S.products[l.p];if(p&&stageBS(p,l.s)&&!l.b){const st=(p.stages||[]).find(x=>x.id===l.s)||{};err.push(`${p.name}: choose the brand at “${st.name}” (stickers/printing are per brand).`);F.bad.add(`i-${l.p}-${l.k}-d`)}}
+  for(const l of e.production){const p=S.products[l.p];if(p&&stageBS(p,l.s)&&!l.b){const st=(p.stages||[]).find(x=>x.id===l.s)||{};if(l.a){err.push(`${p.name}: ${fmt(l.d)} pieces would be counted as done at “${st.name}”, which uses brand stickers/printing. Enter that step with its brand.`);continue}err.push(`${p.name}: choose the brand at “${st.name}” (stickers/printing are per brand).`);F.bad.add(`i-${l.p}-${l.k}-d`)}}
   for(const l of e.expenses)if(!l.c)err.push(`Say what the ${rs(l.amt)} expense was for.`);
   for(const l of e.dispatch)if(!l.rate)warn.push(`The order for ${(S.orders[l.o]||{}).customer||'?'} has no selling rate, so this dispatch counts as ₹0 in profit. Add the rate under Orders.`);
   for(const [pid,p] of Object.entries(S.products))(p.stages||[]).forEach((s,i)=>{const a=A.P[pid].wait[i],b=B.P[pid].wait[i];if(i&&b<0&&b<a){err.push(`${p.name}: only ${fmt(a+num((((F.D.prod[pid]||{})[(p.stages[i-1]||{}).id])||{}).d))} can leave “${s.name}” today (waiting plus what arrived today).`);F.bad.add(`i-${pid}-${s.id}-d`);F.bad.add(`i-${pid}-${s.id}-r`)}});
@@ -431,10 +529,11 @@ function checkDraft(e){
 }
 function renderSum(){
   const el=$('#sum');if(!el)return;const e=draftEntry(),{err,warn}=checkDraft(e);
-  const n=e.production.length+e.purchases.length+e.dispatch.length+e.adjust.length+e.expenses.length;
+  const n=e.production.filter(l=>!l.a).length+e.purchases.length+e.dispatch.length+e.adjust.length+e.expenses.length;
   const pAmt=e.purchases.reduce((a,l)=>a+l.q*l.rate,0),xAmt=e.expenses.reduce((a,l)=>a+l.amt,0);
-  const pcs=e.production.reduce((a,l)=>a+l.d,0),disp=e.dispatch.reduce((a,l)=>a+l.q,0);
+  const pcs=e.production.filter(l=>!l.a).reduce((a,l)=>a+l.d,0),disp=e.dispatch.reduce((a,l)=>a+l.q,0),au=e.production.filter(l=>l.a);
   el.innerHTML=`<b>${n?`${n} line${n===1?'':'s'} for ${fdate(e.date)}`:'Nothing entered yet'}</b>${n?`<span class="mut"> · ${fmt(pcs)} stage completions · ${fmt(disp)} dispatched${pAmt?` · ${rs(pAmt)} purchases`:''}${xAmt?` · ${rs(xAmt)} expenses`:''}</span>`:''}`+
+    (au.length?`<div class="mut">Also counted as done (earlier steps): ${au.map(l=>`${esc((S.products[l.p]||{}).name)} — ${esc((((S.products[l.p]||{}).stages||[]).find(x=>x.id===l.s)||{}).name)} ${fmt(l.d)}`).join(' · ')}</div>`:'')+
     (err.length?`<ul class="bad">${err.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'')+(warn.length?`<ul>${warn.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'');
   const b=$('#savebtn');if(b)b.disabled=!canWrite||!n||err.length>0;
   document.querySelectorAll('#main input.q').forEach(i=>i.classList.toggle('err',F.bad.has(i.id)));
@@ -492,7 +591,7 @@ R.log=C=>{
   const pn=id=>esc((S.products[id]||{}).name||'(deleted product)'),mn=id=>esc((S.materials[id]||{}).name||'(deleted material)'),mu=id=>esc((S.materials[id]||{}).unit||'');
   const sn=(p,s)=>esc((((S.products[p]||{}).stages||[]).find(x=>x.id===s)||{}).name||'(removed stage)');
   h+=ents.slice(0,F.logN).map(([id,e])=>{const li=[];
-    for(const l of e.production||[])li.push(`${pn(l.p)} — ${sn(l.p,l.s)}${l.b?` [${esc(l.b)}]`:''}: ${fmt(l.d)} done${l.r?`, <span class="bad">${fmt(l.r)} rejected</span>`:''}`);
+    for(const l of e.production||[])li.push(`${pn(l.p)} — ${sn(l.p,l.s)}${l.b?` [${esc(l.b)}]`:''}: ${fmt(l.d)} done${l.r?`, <span class="bad">${fmt(l.r)} rejected</span>`:''}${l.a?' <span class="mut">(assumed from a later step)</span>':''}${l.o&&S.orders[l.o]?` <span class="mut">for order ${esc(ordNo(S.orders[l.o]))}</span>`:''}`);
     for(const l of e.purchases||[])li.push(`Received ${esc(mName(mkey(l.m,l.brand)))}: ${fmt(l.q)} ${mu(l.m)}${num(l.rate)?` @ ₹${fmt(num(l.rate))} = ${rs(l.q*l.rate)}`:''}${l.note?` <span class="mut">(${esc(l.note)})</span>`:''}`);
     for(const l of e.dispatch||[])li.push(`Dispatched ${fmt(l.q)} ${pn(l.p)} to ${esc(S.orders[l.o]?custName(S.orders[l.o])+' '+ordNo(S.orders[l.o]):'(deleted order)')}${num(l.rate)?` @ ₹${fmt(num(l.rate))}`:''}${l.note?` <span class="mut">(${esc(l.note)})</span>`:''}`);
     for(const l of e.expenses||[])li.push(`Paid ${esc(l.c)}: ${rs(num(l.amt))}${l.note?` <span class="mut">(${esc(l.note)})</span>`:''}`);
@@ -521,7 +620,7 @@ function ordersTable(C,gs,actions){
     return `<div class="card ord"><div class="rowhead" style="margin:0 0 6px"><div><b>Order #${esc(g.no)}</b> · ${esc(custName(h))}${(()=>{const cu=S.customers[h.cid]||{};return (okImg(cu.brandLogo)?` <img src="${esc(cu.brandLogo)}" alt="" style="height:20px;max-width:60px;vertical-align:middle">`:'')+(cu.brand?` <span class="mut" style="font-size:13px">${esc(cu.brand)}</span>`:'')})()} <span class="pill ${cls}">${st}</span><div class="mut" style="font-size:13px">${fdate(h.date)}${h.due?` · due <span class="${late?'bad':''}">${fdate(h.due)}</span>`:''} · value ${rs(val)} before GST${h.note?` · ${esc(h.note)}`:''}</div></div>
     ${actions?`<div style="white-space:nowrap"><button class="lk" data-act="oc-pdf" data-id="${esc(g.no)}">Confirmation PDF</button><button class="lk" data-act="bill-from-order" data-id="${esc(g.no)}" ${dis()}>Bill</button><button class="lk" data-act="order-edit" data-id="${esc(g.no)}" ${dis()}>Edit</button><button class="lk" data-act="order-close" data-id="${esc(g.no)}" ${dis()}>${st==='Closed'?'Reopen':'Close'}</button><button class="lk" data-act="order-del" data-id="${esc(g.no)}" ${dis()}>Delete</button></div>`:''}</div>
     <table class="t stack"><thead><tr><th>Product</th><th class="r">Ordered</th><th class="r">Delivered</th><th class="r">Remaining</th><th class="r">Ready</th><th class="r">Rate</th><th>Progress</th></tr></thead><tbody>${g.lines.map(([id,o])=>{const c=C.O[id],pp=C.P[o.p];const pct=num(o.qty)?Math.min(100,c.del/num(o.qty)*100):0;
-      return `<tr><td>${esc((S.products[o.p]||{}).name||'(deleted product)')}</td><td class="r">${fmt(num(o.qty))}</td><td class="r">${fmt(c.del)}</td><td class="r"><b class="${c.rem<0?'bad':''}">${fmt(c.rem)}</b></td><td class="r">${pp?fmt(Math.max(0,pp.fg)):'—'}</td><td class="r">${num(o.rate)?'₹'+fmt(num(o.rate)):'<span class="pill low">no rate</span>'}</td><td><div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div></td></tr>`}).join('')}</tbody></table></div>`}).join('');
+      return `<tr><td>${esc((S.products[o.p]||{}).name||'(deleted product)')}${c.made?`<div class="mut" style="font-size:12px">${fmt(c.made)} made for this order</div>`:''}</td><td class="r">${fmt(num(o.qty))}</td><td class="r">${fmt(c.del)}</td><td class="r"><b class="${c.rem<0?'bad':''}">${fmt(c.rem)}</b></td><td class="r">${pp?fmt(Math.max(0,pp.fg)):'—'}</td><td class="r">${num(o.rate)?'₹'+fmt(num(o.rate)):'<span class="pill low">no rate</span>'}</td><td><div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div></td></tr>`}).join('')}</tbody></table></div>`}).join('');
 }
 function custOptions(sel){return `<option value="">Choose customer…</option>`+sorted(S.customers).map(([id,c])=>`<option value="${esc(id)}" ${id===sel?'selected':''}>${esc(c.name)}${c.code?` (${esc(c.code)})`:''}${c.city?` — ${esc(c.city)}`:''}</option>`).join('')}
 
@@ -606,10 +705,13 @@ R.customers=C=>{
 };
 
 R.materials=C=>{
-  const mats=sorted(S.materials),M=F.MF;if(!F.MS||!S.materials[F.MS])F.MS=mats.length?mats[0][0]:'';
+  if(!F.MP||(F.MP!=='all'&&!S.products[F.MP]))F.MP='all';
+  const selP=F.MP==='all'?null:S.products[F.MP];let pm=null;
+  if(selP){pm={};for(const b of selP.bom||[])if(num(b.q)&&S.materials[b.m]){const x=pm[b.m]??={q:0,st:[]};x.q+=num(b.q);const sn=((selP.stages||[]).find(z=>z.id===b.s)||{}).name;if(sn&&!x.st.includes(sn))x.st.push(sn)}}
+  const allMats=sorted(S.materials),mats=pm?allMats.filter(([id])=>pm[id]):allMats,M=F.MF;if(!F.MS||!mats.some(([id])=>id===F.MS))F.MS=mats.length?mats[0][0]:'';
   const used={};for(const p of Object.values(S.products))for(const b of p.bom||[])(used[b.m]??=new Set()).add(p.name);
   const totVal=Object.keys(C.M).filter(k=>!isBS(k)||C.M[k].brand||true).reduce((a,k)=>a+(isBS(k)&&!C.M[k].brand?C.M[k].value:C.M[k].value),0);
-  let h=`<div class="rowhead" style="margin-top:4px"><h2>Raw materials</h2><span class="mut">${mats.length} items · stock worth ≈ <b>${rs(totVal)}</b></span><button class="btn2 sm" data-act="open-form" data-f="MF" ${dis()}>+ Add material</button></div>`;
+  let h=`<div class="rowhead" style="margin-top:4px"><h2>Raw materials</h2><span class="mut">${allMats.length} items · stock worth ≈ <b>${rs(totVal)}</b></span><button class="btn2 sm" data-act="open-form" data-f="MF" ${dis()}>+ Add material</button></div>`;
   if(M.open)h+=`<div class="card"><div class="grid"><label>New material<input id="mf-n" data-bind="MF.name" value="${esc(M.name)}" placeholder="e.g. Copper wire 26 SWG"></label>
   <label>Unit<input id="mf-u" data-bind="MF.unit" value="${esc(M.unit)}" list="units"></label>
   <label>Opening stock<input id="mf-o" inputmode="decimal" data-bind="MF.opening" value="${esc(M.opening)}" placeholder="0"></label>
@@ -617,6 +719,8 @@ R.materials=C=>{
   <label>Buffer stock (always keep)<input id="mf-r" inputmode="decimal" data-bind="MF.reorder" value="${esc(M.reorder)}" placeholder="0"></label>
   <label class="inl" style="align-self:center"><input type="checkbox" id="mf-bs" data-bind="MF.bs" ${M.bs?'checked':''} style="width:auto;min-height:0"> Different for each brand</label>
   <div style="display:flex;gap:6px"><button class="btn" data-act="mat-add" ${dis()}>Add</button><button class="btn2" data-act="mat-close">Cancel</button></div></div></div>`;
+  h+=`<div class="tiles">`+tileBtn('mp','all','All raw materials',`${allMats.length} items`,F.MP==='all')+sorted(S.products).map(([pid,p])=>{const n=new Set((p.bom||[]).filter(b=>num(b.q)&&S.materials[b.m]).map(b=>b.m)).size;return tileBtn('mp',pid,p.name,`${n} material${n===1?'':'s'}`,F.MP===pid)}).join('')+`</div>`;
+  if(selP)h+=matsForProduct(C,selP,pm);
   h+=`<datalist id="units"><option value="pcs"><option value="kg"><option value="g"><option value="litre"><option value="metre"><option value="roll"><option value="box"></datalist>`;
   const tag=id=>{const c=C.M[id];if(isBS(id)){const n=brands().filter(b=>C.M[id+'|'+b]&&(C.M[id+'|'+b].short>0||C.M[id+'|'+b].low)).length;return n?` · ${n} brand${n>1?'s':''} to buy`:''}return c.short>0?' · BUY':c.low?' · low':''};
   h+=`<label style="max-width:520px">Material<select id="msel" data-bind="MS" data-rr>${mats.map(([id,m])=>`<option value="${esc(id)}" ${id===F.MS?'selected':''}>${esc(m.name)} — ${fmt(Math.round(C.M[id].stock*1000)/1000)} ${esc(m.unit)}${isBS(id)?' (all brands)':''}${tag(id)}</option>`).join('')}</select></label>`;
@@ -637,13 +741,23 @@ R.materials=C=>{
       const ps=[];for(const e of Object.values(S.entries))for(const l of e.purchases||[])if(l.m===id)ps.push([e.date,l]);ps.sort((a,b)=>b[0].localeCompare(a[0]));
       h+=ps.length?`<h3 style="margin-top:12px">Recent purchases</h3><table class="t stack"><thead><tr><th>Date</th>${isBS(id)?'<th>Brand</th>':''}<th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th><th>Supplier / bill</th></tr></thead><tbody>${ps.slice(0,8).map(([d,l])=>`<tr><td>${fdate(d)}</td>${isBS(id)?`<td>${esc(l.brand||'—')}</td>`:''}<td class="r">${fmt(l.q)}</td><td class="r">₹${fmt(num(l.rate))}</td><td class="r">${rs(l.q*num(l.rate))}</td><td>${esc(l.note)}</td></tr>`).join('')}</tbody></table>`:'<p class="mut" style="font-size:14px">No purchases recorded yet.</p>';
     }}
-  const buys=buyList(C);
-  h+=`<h2>Needs buying</h2>`+(buys.length?buyTable(C,buys):'<p class="okc">Nothing to buy right now.</p>');
+  const buys=buyList(C).filter(([k])=>!pm||pm[mBase(k)]);
+  h+=`<h2>Needs buying${selP?` for ${esc(selP.name)}`:''}</h2>`+(buys.length?buyTable(C,buys):'<p class="okc">Nothing to buy right now.</p>');
   h+=`<details style="margin-top:14px"><summary class="lk" style="cursor:pointer;padding:6px 0">Show all materials in one table</summary><div class="scroll"><table class="t stack"><thead><tr><th>Material</th><th class="r">In stock</th><th class="r">Avg price</th><th class="r">Value</th><th class="r">Buffer</th><th>Status</th></tr></thead><tbody>`+
-    Object.keys(C.M).filter(k=>!(isBS(k)&&!C.M[k].brand)).sort((x,y)=>mName(x).localeCompare(mName(y))).map(k=>{const c=C.M[k];return `<tr><td>${esc(mName(k))}</td><td class="r">${fmt(Math.round(c.stock*1000)/1000)} ${esc(mUnit(k))}</td><td class="r">${c.avg?'₹'+fmt(Math.round(c.avg*100)/100):'—'}</td><td class="r">${c.value?rs(c.value):'—'}</td><td class="r">${fmt(c.buf)}</td><td>${status(c)}</td></tr>`}).join('')+`</tbody></table></div></details>`;
+    Object.keys(C.M).filter(k=>!(isBS(k)&&!C.M[k].brand)&&(!pm||pm[mBase(k)])).sort((x,y)=>mName(x).localeCompare(mName(y))).map(k=>{const c=C.M[k];return `<tr><td>${esc(mName(k))}</td><td class="r">${fmt(Math.round(c.stock*1000)/1000)} ${esc(mUnit(k))}</td><td class="r">${c.avg?'₹'+fmt(Math.round(c.avg*100)/100):'—'}</td><td class="r">${c.value?rs(c.value):'—'}</td><td class="r">${fmt(c.buf)}</td><td>${status(c)}</td></tr>`}).join('')+`</tbody></table></div></details>`;
   h+=`<div class="grid" style="margin-top:14px"><label>Extra material for open orders (%)<input id="st-b" inputmode="decimal" data-bind="ST.buffer" value="${esc(F.ST.buffer!==''?F.ST.buffer:num(S.settings.buffer))}"></label><button class="btn2" data-act="buffer-save" ${canAdmin?'':'disabled'}>Save</button><button class="btn2" data-act="copy-stock">Copy stock list</button></div>`;
   return h;
 };
+
+// One product's raw materials: how much one piece uses and how many pieces the stock in hand covers.
+function matsForProduct(C,p,pm){const stockAll=id=>isBS(id)?brands().reduce((a,b)=>a+((C.M[id+'|'+b]||{}).stock||0),C.M[id].stock):C.M[id].stock;
+  const rows=Object.entries(pm).map(([id,x])=>{const st=stockAll(id);return {id,x,st,can:Math.floor(Math.max(0,st)/x.q+1e-9)}}).sort((a,b)=>a.can-b.can||mName(a.id).localeCompare(mName(b.id)));
+  if(!rows.length)return `<p class="mut">No raw materials set for ${esc(p.name)} yet. Add them under <a href="#products">Products and process</a>.</p>`;
+  const plain=rows.filter(r=>!isBS(r.id)),lim=plain[0];
+  const bsTag=id=>{const n=brands().filter(b=>C.M[id+'|'+b]&&(C.M[id+'|'+b].short>0||C.M[id+'|'+b].low)).length;return n?`<span class="pill buy">${n} brand${n>1?'s':''} to buy</span>`:`<span class="pill">OK</span>`};
+  return `<div class="kpis">${kfig(`${esc(p.name)} pieces the stock in hand can make`,lim?fmt(lim.can):'—',lim&&lim.can<50?'warn':'')}${kfig('first to run out',lim?esc(mName(lim.id)):'—')}${kfig('materials used',rows.length)}</div>
+  <table class="t stack" style="margin-top:10px"><thead><tr><th>Material</th><th class="r">Per piece</th><th>Used at</th><th class="r">In stock</th><th class="r">Enough for</th><th>Status</th></tr></thead><tbody>${rows.map(r=>`<tr><td><button class="lk" style="padding:0;min-height:0;text-align:left" data-act="msel" data-id="${esc(r.id)}">${esc(mName(r.id))}</button>${isBS(r.id)?' <span class="mut" style="font-size:12px">(all brands)</span>':''}</td><td class="r">${fmt(r.x.q)} ${esc(mUnit(r.id))}</td><td class="mut" style="font-size:14px">${esc(r.x.st.join(', '))}</td><td class="r">${fmt(Math.round(r.st*1000)/1000)} ${esc(mUnit(r.id))}</td><td class="r"><b class="${r.can<1?'bad':''}">${fmt(r.can)}</b> pcs</td><td>${isBS(r.id)?bsTag(r.id):status(C.M[r.id])}</td></tr>`).join('')}</tbody></table>
+  <p class="mut" style="font-size:13px">“Enough for” = stock in hand ÷ use per piece across all steps, before stock set aside for other products. Brand items count all brands together.</p>`}
 
 // ---------- Profit ----------
 function profitFor(prefix,C){
@@ -927,6 +1041,14 @@ async function act(a,t){
   if(await act2(a,t))return;
   const D=F.D,id=t.dataset.id;
   if(a==='et'){F.ET=t.dataset.k;render();return}
+  if(a==='ov'){F.OV=id;try{localStorage.setItem('ap-ov',id)}catch(x){}if(view()!=='overview')location.hash='overview';else{render();scrollTo({top:0})}return}
+  if(a==='dash-edit'){F.DE=!F.DE;render();return}
+  if(a==='dash-p'||a==='dash-s'){const d=JSON.parse(JSON.stringify(dashS()));if(a==='dash-p'){d.hp=d.hp||{};if(d.hp[id])delete d.hp[id];else d.hp[id]=true}
+    else{const p=t.dataset.p,sd=t.dataset.s;d.hs=d.hs||{};d.hs[p]=d.hs[p]||{};if(d.hs[p][sd])delete d.hs[p][sd];else d.hs[p][sd]=true}
+    S.settings=Object.assign({},S.settings,{dash:d});render();await write(()=>db.doc('settings/main').set(Object.assign({},S.settings,{dash:d})));return}
+  if(a==='mp'){F.MP=id;F.MS='';render();return}
+  if(a==='msel'){F.MS=id;F.ME=null;render();const el=$('#msel');if(el)el.scrollIntoView({behavior:'smooth',block:'center'});return}
+  if(a==='copy-last'){const LP=lastProd(id,D.date||today());if(!LP)return;const pp=D.prod[id]??={};for(const [sid,x] of Object.entries(LP.by)){const d=x.d-x.a;if(d||x.r){pp[sid]=Object.assign({},pp[sid],{d:d?String(d):'',r:x.r?String(x.r):''})}}saveDraft();render();toast('Filled in last entry’s numbers. Change what is different today.');return}
   if(a==='ep'){F.EP=id;render();return}
   if(a==='split'){const pp=D.prod[t.dataset.p]??={};let n=1;while(pp[t.dataset.s+'~'+n])n++;pp[t.dataset.s+'~'+n]={};saveDraft();render();return}
   if(a==='unsplit'){delete (D.prod[t.dataset.p]||{})[t.dataset.s];saveDraft();render();return}
@@ -985,6 +1107,8 @@ const onField=e=>{const t=e.target;if(t.id==='restore-file'&&e.type==='change'&&
   if(b==='BF.oid'&&e.type==='change'){const ls=linesOf(t.value);if(ls.length){F.BF.cid=ls[0][1].cid||F.BF.cid;F.BF.items=ls.map(([lid])=>itemFromOrder(lid))}}
   {const mm=b.match(/^OF\.lines\.(\d+)\.p$/);if(mm&&e.type==='change'){const l=F.OF.lines[+mm[1]];if(l&&!l.rate){const last=sorted(S.orders,'date').reverse().find(([,o])=>(!F.OF.cid||o.cid===F.OF.cid)&&o.p===l.p&&num(o.rate));if(last)l.rate=String(last[1].rate)}}}
   if(view()==='orders'&&!('rr' in t.dataset))renderOrderCheck();if(view()==='bills'&&!('rr' in t.dataset))renderBillTot();if(b.startsWith('D.'))saveDraft();if('rr' in t.dataset&&e.type==='change'){render();return}if(view()==='eod')renderSum()};
+document.addEventListener('mouseover',e=>{const tp=$('#tip'),t=e.target.closest&&e.target.closest('[data-tip]');if(!t){tp.hidden=true;return}tp.textContent=t.getAttribute('data-tip');tp.hidden=false});
+document.addEventListener('mousemove',e=>{const tp=$('#tip');if(!tp.hidden){tp.style.left=Math.min(innerWidth-290,e.clientX+14)+'px';tp.style.top=(e.clientY+16)+'px'}});
 main.addEventListener('input',onField);main.addEventListener('change',onField);
 addEventListener('hashchange',()=>{render();scrollTo({top:0})});
 
