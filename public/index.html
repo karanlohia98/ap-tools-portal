@@ -408,6 +408,8 @@ R.overview=C=>{
   if(F.OV!=='all'&&!vis.some(([pid])=>pid===F.OV))F.OV='all';
   let h=`<div class="rowhead" style="margin-top:4px"><h2>Overview</h2><span class="mut" style="font-size:14px">${last?`Last daily entry ${fdate(last)}${last<today()?' — today’s not in yet':''}`:'No daily entries yet'}</span><button class="btn2 sm" data-act="dash-edit">${F.DE?'Close settings':'Choose what to show'}</button></div>`;
   if(!all.length)return h+`<p class="mut">No products yet. Add them under <a href="#products">Products and process</a>.</p>`;
+  {const neg=Object.keys(C.M).filter(k=>C.M[k].stock<-0.0005&&!(isBS(k)&&!C.M[k].brand&&!C.M[k].used&&!C.M[k].bought)).sort((a,b)=>mName(a).localeCompare(mName(b)));
+   if(neg.length)h+=`<div class="note" style="border-left:4px solid var(--bad)"><b class="bad">Raw material data doesn’t match.</b> ${neg.length===1?'This material is':'These materials are'} below zero, so some usage or a purchase is missing: ${neg.map(k=>`<b>${esc(mName(k))}</b> ${fmt(Math.round(C.M[k].stock*1000)/1000)} ${esc(mUnit(k))}`).join(' · ')}. Enter the purchase, or fix it under <a href="#materials">Raw materials</a> (opening stock) or Daily entry → Corrections.</div>`}
   if(F.DE)h+=dashEditor();
   if(!vis.length)return h+`<p class="mut">Every product is hidden. Use “Choose what to show”.</p>`;
   h+=`<div class="tiles">`+tileBtn('ov','all','All products',`${vis.length} product${vis.length>1?'s':''}`,F.OV==='all')+
@@ -524,7 +526,7 @@ function checkDraft(e){
   for(const [pid,p] of Object.entries(S.products))(p.stages||[]).forEach((s,i)=>{const a=A.P[pid].wait[i],b=B.P[pid].wait[i];if(i&&b<0&&b<a){err.push(`${p.name}: only ${fmt(a+num((((F.D.prod[pid]||{})[(p.stages[i-1]||{}).id])||{}).d))} can leave “${s.name}” today (waiting plus what arrived today).`);F.bad.add(`i-${pid}-${s.id}-d`);F.bad.add(`i-${pid}-${s.id}-r`)}});
   for(const [pid,p] of Object.entries(S.products)){if(B.P[pid].fg<0&&B.P[pid].fg<A.P[pid].fg)err.push(`${p.name}: dispatching more than finished stock (${fmt(A.P[pid].fg)} ready).`)}
   for(const [id,o] of Object.entries(S.orders))if(B.O[id].rem<0&&B.O[id].rem<A.O[id].rem)err.push(`${o.customer}: dispatch is more than the order's remaining ${fmt(A.O[id].rem)}.`);
-  for(const id of Object.keys(B.M))if(B.M[id].stock<0&&B.M[id].stock<((A.M[id]||{}).stock??0))err.push(`Not enough ${mName(id)}: stock would go to ${fmt(Math.round(B.M[id].stock*1000)/1000)} ${mUnit(id)}. Add the purchase above, or fix opening stock / usage per piece.`);
+  for(const id of Object.keys(B.M))if(B.M[id].stock<0&&B.M[id].stock<((A.M[id]||{}).stock??0))warn.push(`Raw material doesn't match: ${mName(id)} will show ${fmt(Math.round(B.M[id].stock*1000)/1000)} ${mUnit(id)} (below zero). You can still save; fix it later with a purchase, a correction or the opening stock.`);
   return {err,warn};
 }
 function renderSum(){
