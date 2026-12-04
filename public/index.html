@@ -103,6 +103,8 @@ input.err{border-color:var(--bad);outline:2px solid var(--bad)}.bsel{width:auto;
 .chart h3{margin:0 0 2px}.chart .sub{font-size:13px;color:var(--mut);margin:0 0 8px}
 .chart svg{display:block;width:100%;height:auto;overflow:visible;font:13px Barlow,system-ui,sans-serif}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mut);margin:0 0 8px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+
+.ogrid tr.og td{border-top:2px solid var(--line)}.ogrid tfoot td{border-top:2px solid var(--line);border-bottom:0}@media(max-width:600px){.ogrid tfoot{display:none}}
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:5px 9px;border-radius:6px;z-index:10;max-width:280px}
 .kpi.warn b{color:var(--cu)}
 @media(max-width:700px){.rw,.rwp,.rwe{grid-template-columns:minmax(0,1fr) 90px 44px;}.rw .nt{grid-column:1/3}.rw .x{grid-column:3}}
@@ -362,7 +364,7 @@ const dashS=()=>S.settings.dash||{};
 const pShown=pid=>!(dashS().hp||{})[pid];
 const sShown=(pid,sid)=>!((dashS().hs||{})[pid]||{})[sid];
 const z0=v=>Math.max(0,v||0);
-function pnums(pid,C){const p=S.products[pid],pp=C.P[pid],{k,fgw,inproc}=stepInfo(p,pp);const fgAll=z0(fgw)+z0(pp.fg);
+function pnums(pid,C){const p=S.products[pid],pp=C.P[pid],{k,fgw,inproc}=stepInfo(p,pp);const fgAll=Math.max(0,z0(fgw)+(pp.fg||0));
   return {p,pp,k,fgw:z0(fgw),inproc:z0(inproc),ready:z0(pp.fg),fgAll,orders:pp.openRem,toMake:Math.max(0,pp.openRem-fgAll),rej:pp.rejTotal}}
 const isZero=(pid,C)=>{const p=S.products[pid],pp=C.P[pid],st=p.stages||[];return !(st.length&&pp.done[st[0].id])&&pp.wait.every(w=>!w)&&!pp.fg};
 const isoD=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -646,13 +648,43 @@ function shortageHtml(rows){
 function renderOrderCheck(){const el=$('#ocheck');if(el)el.innerHTML=shortageHtml(orderShortage(F.OF));const t=$('#ototal');if(t)t.textContent=rs((F.OF.lines||[]).reduce((a,l)=>a+num(l.qty)*num(l.rate),0))}
 AFTER.orders=renderOrderCheck;
 
+// Share each product's finished goods and in-process pieces across its open order lines, earliest due date first.
+function allocOrders(C){const out={},byP={};
+  for(const [id,o] of Object.entries(S.orders))if(!o.closed&&S.products[o.p]&&C.O[id].rem>0)(byP[o.p]??=[]).push([id,o]);
+  for(const [pid,ls] of Object.entries(byP)){const n=pnums(pid,C);let fg=n.fgAll,wip=n.inproc;
+    ls.sort((a,b)=>(a[1].due||'9999').localeCompare(b[1].due||'9999')||(parseInt(a[1].no)||0)-(parseInt(b[1].no)||0));
+    for(const [id] of ls){const rem=C.O[id].rem,pend=Math.min(rem,fg);fg-=pend;const w=Math.min(rem-pend,wip);wip-=w;out[id]={pend,wip:w,start:rem-pend-w}}}
+  return out}
+// Finished goods per brand: pieces printed for a brand minus pieces dispatched to that brand's customers.
+function fgByBrand(C){const rows=[];
+  for(const [pid,p] of sorted(S.products)){const st=p.stages||[],k=st.findIndex(s=>s.id===p.fgAfter);const pi=st.findIndex((s,i)=>i>k&&stageBS(p,s.id));if(k<0||pi<0)continue;
+    const pp=C.P[pid],printed={},sent={};
+    for(const e of Object.values(S.entries)){for(const l of e.production||[])if(l.p===pid&&l.s===st[pi].id&&l.b)printed[l.b]=(printed[l.b]||0)+num(l.d);
+      for(const l of e.dispatch||[])if(l.p===pid){const b=custBrand(S.orders[l.o])||'(no brand)';sent[b]=(sent[b]||0)+num(l.q)}}
+    let pend=0;for(let i=k+1;i<=pi;i++)pend+=z0(pp.wait[i]);
+    const brs=[...new Set([...Object.keys(printed),...Object.keys(sent).filter(b=>printed[b])])].sort();
+    rows.push({pid,p,stage:st[pi].name,pend,brs:brs.map(b=>({b,stock:(printed[b]||0)-(sent[b]||0)}))})}
+  return rows}
+const orderActs=(no,st)=>`<button class="lk" data-act="oc-pdf" data-id="${esc(no)}">Confirmation PDF</button><button class="lk" data-act="bill-from-order" data-id="${esc(no)}" ${dis()}>Bill</button><button class="lk" data-act="order-edit" data-id="${esc(no)}" ${dis()}>Edit</button><button class="lk" data-act="order-close" data-id="${esc(no)}" ${dis()}>${st==='Closed'?'Reopen':'Close'}</button><button class="lk" data-act="order-del" data-id="${esc(no)}" ${dis()}>Delete</button>`;
+function orderGrid(C,gs,A,done){
+  if(!gs.length)return `<p class="mut">No orders here.</p>`;
+  const tot={q:0,d:0,r:0,w:0,p:0,s:0};
+  const body=gs.map(g=>{const h=g.h,[st,cls]=gStatus(g,C),late=!done&&h.due&&h.due<today(),cu=S.customers[h.cid]||{};
+    return g.lines.map(([id,o],j)=>{const c=C.O[id],a=A[id]||{pend:0,wip:0,start:0},rem=Math.max(0,c.rem);tot.q+=num(o.qty);tot.d+=c.del;tot.r+=rem;tot.w+=a.wip;tot.p+=a.pend;tot.s+=a.start;
+      const pct=num(o.qty)?Math.min(100,c.del/num(o.qty)*100):0;
+      return `<tr class="${j===0?'og':''}">${j===0?`<td rowspan="${g.lines.length}" style="vertical-align:top"><b>#${esc(g.no)}</b> <span class="pill ${cls}">${st}</span><div class="mut" style="font-size:12px">${fdate(h.date)}</div></td><td rowspan="${g.lines.length}" style="vertical-align:top">${okImg(cu.brandLogo)?`<img src="${esc(cu.brandLogo)}" alt="" style="height:18px;max-width:54px;vertical-align:middle;margin-right:4px">`:''}${esc(custName(h))}${cu.brand?`<div class="mut" style="font-size:12px">${esc(cu.brand)}</div>`:''}</td>`:''}
+        <td>${esc((S.products[o.p]||{}).name||'(deleted product)')}${num(o.rate)?'':' <span class="pill low">no rate</span>'}${c.made?`<div class="mut" style="font-size:12px">${fmt(c.made)} made for it</div>`:''}</td>
+        <td class="r">${fmt(num(o.qty))}</td>${done?'':`<td class="r">${a.wip?fmt(a.wip):'—'}</td><td class="r">${a.pend?`<b class="okc">${fmt(a.pend)}</b>`:'—'}</td>`}<td class="r">${fmt(c.del)}<div class="bar" style="margin-top:3px"><i style="width:${pct.toFixed(1)}%"></i></div></td><td class="r"><b class="${c.rem<0?'bad':''}">${fmt(c.rem)}</b></td>${done?'':`<td class="r">${a.start?`<span class="bad">${fmt(a.start)}</span>`:'—'}</td>`}
+        ${j===0?`<td rowspan="${g.lines.length}" style="vertical-align:top">${h.due?`<span class="${late?'bad':''}">${fdate(h.due)}${late?' (late)':''}</span>`:'—'}</td><td rowspan="${g.lines.length}" style="vertical-align:top;min-width:150px"><div style="display:flex;flex-wrap:wrap;gap:0 2px;font-size:14px">${orderActs(g.no,st)}</div></td>`:''}</tr>`}).join('')}).join('');
+  return `<div class="scroll"><table class="t stack ogrid"><thead><tr><th>Order</th><th>Customer</th><th>Product</th><th class="r">Ordered</th>${done?'':'<th class="r">WIP</th><th class="r">Pending for delivery</th>'}<th class="r">Delivered</th><th class="r">Remaining</th>${done?'':'<th class="r">Not started</th>'}<th>Due</th><th></th></tr></thead><tbody>${body}</tbody>
+    <tfoot><tr><td colspan="3"><b>Total</b></td><td class="r"><b>${fmt(tot.q)}</b></td>${done?'':`<td class="r"><b>${fmt(tot.w)}</b></td><td class="r"><b>${fmt(tot.p)}</b></td>`}<td class="r"><b>${fmt(tot.d)}</b></td><td class="r"><b>${fmt(tot.r)}</b></td>${done?'':`<td class="r"><b>${fmt(tot.s)}</b></td>`}<td colspan="2"></td></tr></tfoot></table></div>`}
+
 R.orders=C=>{
-  const O=F.OF,prods=sorted(S.products),cs=Object.keys(S.customers).length;
+  const O=F.OF,prods=sorted(S.products),cs=Object.keys(S.customers).length;F.OQ=F.OQ||{tab:'open',p:'',c:''};const Q=F.OQ;
   let h='';
-  if(!O.editNo&&!O.open)h+=`<div class="rowhead" style="margin-top:4px"><h2>Orders</h2><button class="btn" data-act="open-form" data-f="OF" ${dis()}>+ New order</button></div>`;
-  else{
+  if(O.editNo||O.open){
     if(!O.lines.length)O.lines.push({p:'',qty:'',rate:''});
-    h+=`<h2>${O.editNo?`Edit order #${esc(O.editNo)}`:`New order #${esc(newOrderNo())}`}</h2><div class="card"><div class="grid">
+    h+=`<h2>${O.editNo?`Edit order #${esc(O.editNo)}`:`New order #${esc(newOrderNo())}`} <span class="mut" style="font-size:15px">order confirmation form</span></h2><div class="card"><div class="grid">
     <label>Customer<select id="of-c" data-bind="OF.cid" data-rr>${custOptions(O.cid)}</select></label>
     <label>Order date<input id="of-d" type="date" data-bind="OF.date" value="${esc(O.date)}"></label>
     <label>Due date<input id="of-due" type="date" data-bind="OF.due" value="${esc(O.due)}"></label>
@@ -673,9 +705,23 @@ R.orders=C=>{
     <h3 style="margin-top:10px">Raw material check</h3><div id="ocheck"></div>
     <div style="display:flex;gap:8px;margin-top:12px"><button class="btn" data-act="order-save" ${dis()}>${O.editNo?'Save changes':'Add order'}</button><button class="btn2" data-act="order-cancel">Cancel</button></div></div>`;
   }
-  const gs=groups(),open=gs.filter(g=>!['Closed','Delivered'].includes(gStatus(g,C)[0])),done=gs.filter(g=>['Closed','Delivered'].includes(gStatus(g,C)[0]));
-  h+=`<h2>Open orders <span class="mut" style="font-size:15px">${open.length}</span></h2>`+ordersTable(C,open,true);
-  if(done.length)h+=`<details style="margin-top:10px"><summary class="lk" style="cursor:pointer">Delivered and closed orders (${done.length})</summary>${ordersTable(C,done,true)}</details>`;
+  const A=allocOrders(C),match=g=>(!Q.c||g.h.cid===Q.c)&&(!Q.p||g.lines.some(([,o])=>o.p===Q.p));
+  const gs=groups(),isDone=g=>['Closed','Delivered'].includes(gStatus(g,C)[0]),open=gs.filter(g=>!isDone(g)),done=gs.filter(isDone);
+  const fl=g=>Q.p?Object.assign({},g,{lines:g.lines.filter(([,o])=>o.p===Q.p)}):g;
+  const ds=[];for(const e of Object.values(S.entries))for(const l of e.dispatch||[])ds.push([e.date,l]);ds.sort((a,b)=>b[0].localeCompare(a[0]));
+  const fgb=fgByBrand(C);
+  h+=`<div class="rowhead" style="margin-top:${O.editNo||O.open?'24px':'4px'}"><h2>Orders</h2>${O.editNo||O.open?'':`<button class="btn" data-act="open-form" data-f="OF" ${dis()}>+ New order</button>`}</div>
+  <div class="eodbar" style="position:static"><div class="seg" role="tablist">${[['open',`Open orders <span class="badge">${open.length}</span>`],['fg','Finished goods'],['done',`Delivered and closed (${done.length})`],['disp','Deliveries']].map(([k,l])=>`<button role="tab" aria-selected="${Q.tab===k}" class="${Q.tab===k?'on':''}" data-act="otab" data-k="${k}">${l}</button>`).join('')}</div>
+  ${Q.tab==='open'||Q.tab==='done'?`<select class="bsel" style="min-height:36px" data-bind="OQ.c" data-rr aria-label="Customer filter"><option value="">All customers</option>${sorted(S.customers).map(([id,c])=>`<option value="${esc(id)}" ${id===Q.c?'selected':''}>${esc(c.name)}</option>`).join('')}</select><select class="bsel" style="min-height:36px" data-bind="OQ.p" data-rr aria-label="Product filter"><option value="">All products</option>${prods.map(([id,p])=>`<option value="${esc(id)}" ${id===Q.p?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`:''}</div>`;
+  if(Q.tab==='open'){h+=orderGrid(C,open.filter(match).map(fl),A,false)+`<p class="mut" style="font-size:13px">WIP and pending for delivery are each product’s pieces shared out across open orders, earliest due date first. Pending for delivery = finished goods (made and tested, including those being printed or packed). Not started = still needs raw material and production.</p>`;
+    const byP=prods.map(([pid,p])=>{const ls=Object.entries(S.orders).filter(([id,o])=>o.p===pid&&!o.closed&&C.O[id].rem>0);if(!ls.length)return null;const r=ls.reduce((a,[id])=>{const x=A[id]||{};a.rem+=C.O[id].rem;a.w+=x.wip||0;a.p+=x.pend||0;a.s+=x.start||0;return a},{rem:0,w:0,p:0,s:0});const n=pnums(pid,C);return [p,r,n]}).filter(Boolean);
+    if(byP.length)h+=`<h3 style="margin-top:18px">By product</h3><table class="t stack"><thead><tr><th>Product</th><th class="r">Remaining on orders</th><th class="r">WIP</th><th class="r">Pending for delivery</th><th class="r">Not started</th><th class="r">Spare finished goods</th></tr></thead><tbody>${byP.map(([p,r,n])=>`<tr><td>${esc(p.name)}</td><td class="r">${fmt(r.rem)}</td><td class="r">${fmt(r.w)}</td><td class="r">${fmt(r.p)}</td><td class="r">${r.s?`<b class="bad">${fmt(r.s)}</b>`:'—'}</td><td class="r">${fmt(Math.max(0,n.fgAll-r.p))}</td></tr>`).join('')}</tbody></table>`}
+  else if(Q.tab==='done')h+=orderGrid(C,done.filter(match).map(fl),A,true);
+  else if(Q.tab==='fg'){
+    h+=`<table class="t stack"><thead><tr><th>Product</th><th class="r">In process</th><th class="r">Finished goods</th><th class="r">Ready to dispatch</th><th class="r">On open orders</th></tr></thead><tbody>${prods.map(([pid,p])=>{const n=pnums(pid,C);return `<tr><td>${esc(p.name)}</td><td class="r">${fmt(n.inproc)}</td><td class="r"><b>${fmt(n.fgAll)}</b></td><td class="r">${fmt(n.ready)}</td><td class="r">${fmt(n.orders)}</td></tr>`}).join('')}</tbody></table>`;
+    h+=`<h3 style="margin-top:18px">Finished goods by brand</h3><p class="mut" style="font-size:13px;margin:2px 0 8px">Once printed, pieces belong to one brand. Brand stock = printed for that brand − dispatched to that brand’s customers.</p>`+
+      (fgb.length?`<table class="t stack"><thead><tr><th>Product</th><th class="r">Printing pending</th><th>Printed stock by brand</th></tr></thead><tbody>${fgb.map(r=>`<tr><td>${esc(r.p.name)}</td><td class="r">${fmt(r.pend)}</td><td>${r.brs.length?r.brs.map(x=>`<span class="pill" style="margin:2px">${esc(x.b)}: <b class="${x.stock<0?'bad':''}">${fmt(x.stock)}</b></span>`).join(' '):'<span class="mut">nothing printed yet</span>'}</td></tr>`).join('')}</tbody></table>`:'<p class="mut">No product has a brand printing step after its finished-goods step.</p>')}
+  else{h+=ds.length?`<table class="t stack"><thead><tr><th>Date</th><th>Order</th><th>Customer</th><th>Product</th><th class="r">Qty</th><th>Challan / vehicle</th></tr></thead><tbody>${ds.slice(0,F.dispN||60).map(([d,l])=>{const o=S.orders[l.o];return `<tr><td>${fdate(d)}</td><td>${o?'#'+esc(o.no):'—'}</td><td>${o?esc(custName(o)):'(deleted order)'}</td><td>${esc((S.products[l.p]||{}).name||'')}</td><td class="r">${fmt(l.q)}</td><td>${esc(l.note||'')}</td></tr>`}).join('')}</tbody></table>${ds.length>(F.dispN||60)?`<p><button class="btn2" data-act="disp-more">Show older</button></p>`:''}`:'<p class="mut">No deliveries entered yet. Enter them under Daily entry → Dispatched.</p>'}
   return h;
 };
 // A logo is either an uploaded image stored inline (data:) or one of the portal's own files under logos/.
@@ -1048,6 +1094,8 @@ async function act(a,t){
   if(a==='dash-p'||a==='dash-s'){const d=JSON.parse(JSON.stringify(dashS()));if(a==='dash-p'){d.hp=d.hp||{};if(d.hp[id])delete d.hp[id];else d.hp[id]=true}
     else{const p=t.dataset.p,sd=t.dataset.s;d.hs=d.hs||{};d.hs[p]=d.hs[p]||{};if(d.hs[p][sd])delete d.hs[p][sd];else d.hs[p][sd]=true}
     S.settings=Object.assign({},S.settings,{dash:d});render();await write(()=>db.doc('settings/main').set(Object.assign({},S.settings,{dash:d})));return}
+  if(a==='otab'){F.OQ=Object.assign(F.OQ||{},{tab:t.dataset.k});render();return}
+  if(a==='disp-more'){F.dispN=(F.dispN||60)+100;render();return}
   if(a==='mp'){F.MP=id;F.MS='';render();return}
   if(a==='msel'){F.MS=id;F.ME=null;render();const el=$('#msel');if(el)el.scrollIntoView({behavior:'smooth',block:'center'});return}
   if(a==='copy-last'){const LP=lastProd(id,D.date||today());if(!LP)return;const pp=D.prod[id]??={};for(const [sid,x] of Object.entries(LP.by)){const d=x.d-x.a;if(d||x.r){pp[sid]=Object.assign({},pp[sid],{d:d?String(d):'',r:x.r?String(x.r):''})}}saveDraft();render();toast('Filled in last entry’s numbers. Change what is different today.');return}
