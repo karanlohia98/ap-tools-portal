@@ -117,7 +117,7 @@ input.err{border-color:var(--bad);outline:2px solid var(--bad)}.bsel{width:auto;
     <div><h1>AP Tools — production and inventory</h1><p class="kick">Armature and stator unit</p></div>
     <a class="cta" href="#eod">Enter today's EOD</a>
   </div>
-  <nav class="scroll"><a href="#overview">Overview</a><a href="#eod">Daily entry</a><a href="#orders">Orders</a><a href="#bills">Bills</a><a href="#customers">Customers</a><a href="#materials">Raw materials</a><a href="#products">Products and process</a><a href="#profit">Profit</a><a href="#company">Company</a><a href="#log">History</a></nav>
+  <nav class="scroll"><a href="#overview">Overview</a><a href="#eod">Daily entry</a><a href="#orders">Orders</a><a href="#bills">Bills</a><a href="#customers">Customers</a><a href="#materials">Raw materials</a><a href="#products">Products and process</a><a href="#company">Company</a><a href="#log">History</a></nav>
 </header>
 <div id="banner"></div>
 <main id="main" class="band"><p class="mut">Connecting to your unit's data…</p></main>
@@ -352,7 +352,7 @@ function calc(extra,extraOrder){
 const rs=n=>'₹'+(Math.round(n)).toLocaleString('en-IN');
 const costPer=(p,d,C)=>bomFor(p,d).reduce((a,b)=>a+num(b.q)*((C.M[b.m]||{}).avg||0),0);
 const R={},AFTER={};
-const views=['overview','eod','orders','customers','bills','materials','products','profit','company','log'];
+const views=['overview','eod','orders','customers','bills','materials','products','company','log'];
 const view=()=>{const h=location.hash.slice(1);return views.includes(h)?h:'overview'};
 
 // Dashboard: the production process only. Steps after "fgAfter" are branding/packing of finished goods;
